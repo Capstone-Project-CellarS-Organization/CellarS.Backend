@@ -1,0 +1,6 @@
+@CellarS.Backend_HostAddress = http://localhost:5031
+
+GET {{CellarS.Backend_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
