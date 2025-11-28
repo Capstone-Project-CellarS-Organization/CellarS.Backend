@@ -214,3 +214,4 @@
 /Users/claudiussongnius/Documents/C#/Capstone-Project/CellarS.Backend/bin/Debug/net10.0/Microsoft.IdentityModel.Protocols.OpenIdConnect.dll
 /Users/claudiussongnius/Documents/C#/Capstone-Project/CellarS.Backend/bin/Debug/net10.0/Microsoft.IdentityModel.Tokens.dll
 /Users/claudiussongnius/Documents/C#/Capstone-Project/CellarS.Backend/bin/Debug/net10.0/System.IdentityModel.Tokens.Jwt.dll
+/Users/claudiussongnius/Documents/C#/Capstone-Project/CellarS.Backend/obj/Debug/net10.0/CellarS.Backend.sourcelink.json

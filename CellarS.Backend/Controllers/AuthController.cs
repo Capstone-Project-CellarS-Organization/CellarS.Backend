@@ -208,6 +208,40 @@ namespace CellarS.Backend.Controllers
             return Ok(new { message = "Logged out successfully" });
         }
 
+        // Adding an admin for testing
+        [HttpPost("create-admin")]
+        public async Task<IActionResult> CreateAdmin()
+        {
+            var passwordHasher = new PasswordHasher<User>();
+            var adminRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Admin");
+
+            var user = new User
+            {
+                Email = "admin@cellars.com",
+                Name = "System Admin",
+                RoleId = adminRole!.RoleId,
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            user.PasswordHash = passwordHasher.HashPassword(user, "AdminPassword123!");
+
+            _context.Users.Add(user);
+            await _context.SaveChangesAsync();
+
+            // create admin profile
+            var adminProfile = new Admin
+            {
+                UserId = user.UserId,
+                StaffTitle = "System Administrator"
+            };
+
+            _context.Admins.Add(adminProfile);
+            await _context.SaveChangesAsync();
+
+            return Ok("Admin user created.");
+        }
+
         private string GenerateJwtToken(User user, string roleName, out DateTime expiresAt)
         {
             var jwtSection = _config.GetSection("Jwt");
