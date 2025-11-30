@@ -163,6 +163,43 @@ namespace CellarS.Backend.Controllers
             return Ok(new { Message = "Book rejected." });
         }
 
+        // Publisher get uloaded books
+        [HttpGet("/api/publisher/books")]
+        [Authorize(Roles = "Publisher")]
+        public async Task<ActionResult<IEnumerable<BookResponse>>> GetPublisherBooks()
+        {
+            var userId = GetCurrentUserId();
+
+            var publisher = await _context.Publishers
+                .Include(p => p.User)
+                .FirstOrDefaultAsync(p => p.UserId == userId);
+            if (publisher == null)
+            {
+                return Forbid("You are not registered as a publisher.");
+            }
+
+            var books = await _context.Books
+                .Include(b => b.Publisher)
+                .Where(b => b.PublisherId == publisher.UserId)
+                .ToListAsync();
+
+            var result = books.Select(book => new BookResponse
+            {
+                BookId = book.BookId,
+                Title = book.Title,
+                Author = book.Author,
+                Genre = book.Genre,
+                Description = book.Description,
+                ISBN = book.ISBN,
+                PublishedAt = book.PublishedAt,
+                CoverImageUrl = book.CoverImageUrl,
+                Status = book.Status,
+                PublisherName = publisher.CompanyName ?? publisher.User.Name
+            });
+
+            return Ok(result);
+        }
+        
         // Get a single book if approved
         [HttpGet("{id:int}")]
         [AllowAnonymous]
