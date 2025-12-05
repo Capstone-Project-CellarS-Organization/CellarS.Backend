@@ -241,33 +241,32 @@ namespace CellarS.Backend.Controllers
 
             return Ok("Admin user created.");
         }
-
         private string GenerateJwtToken(User user, string roleName, out DateTime expiresAt)
-        {
-            var jwtSection = _config.GetSection("Jwt");
-            var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSection["Key"]!));
-            var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+{
+    var jwtSection = _config.GetSection("Jwt");
+    var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSection["Key"]!));
+    var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
-            var expiresMinutes = int.Parse(jwtSection["ExpireMinutes"] ?? "60");
-            expiresAt = DateTime.UtcNow.AddMinutes(expiresMinutes);
+    var expiresMinutes = int.Parse(jwtSection["ExpireMinutes"] ?? "60");
+    expiresAt = DateTime.UtcNow.AddMinutes(expiresMinutes);
 
-            var claims = new List<Claim>
-            {
-                new Claim(JwtRegisteredClaimNames.Sub, user.UserId.ToString()),
-                new Claim(JwtRegisteredClaimNames.Email, user.Email),
-                new Claim(ClaimTypes.Name, user.Name),
-                new Claim(ClaimTypes.Role, roleName)
-            };
+    var claims = new List<Claim>
+    {
+        new Claim(JwtRegisteredClaimNames.Sub, user.UserId.ToString()),
+        new Claim(JwtRegisteredClaimNames.Email, user.Email),
+        new Claim(ClaimTypes.Name, user.Name),
+        new Claim(ClaimTypes.Role, roleName)
+    };
 
-            var token = new JwtSecurityToken(
-                issuer: jwtSection["Issuer"],
-                audience: jwtSection["Audience"],
-                claims: claims,
-                expires: expiresAt,
-                signingCredentials: creds
-            );
+    var token = new JwtSecurityToken(
+        issuer: jwtSection["Issuer"],
+        audience: jwtSection["Audience"],
+        claims: claims,
+        expires: expiresAt,
+        signingCredentials: creds
+    );
 
-            return new JwtSecurityTokenHandler().WriteToken(token);
+    return new JwtSecurityTokenHandler().WriteToken(token);
         }
     }
 }
