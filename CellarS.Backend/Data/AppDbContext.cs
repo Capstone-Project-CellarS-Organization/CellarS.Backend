@@ -221,4 +221,5 @@ public class AppDbContext : DbContext
             .HasIndex(rt => rt.Token)
             .IsUnique();
     }
-}
+} 
+
