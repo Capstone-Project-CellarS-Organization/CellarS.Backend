@@ -118,7 +118,8 @@ namespace CellarS.Backend.Controllers
                 ExpiresAt = expiresAt,
                 Email = user.Email,
                 Name = user.Name,
-                Role = role.Name
+                Role = role.Name,
+                UseDyslexicFont = user.UseDyslexicFont
             };
         }
 
@@ -253,6 +254,7 @@ namespace CellarS.Backend.Controllers
 
             var claims = new List<Claim>
             {
+                new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
                 new Claim(JwtRegisteredClaimNames.Sub, user.UserId.ToString()),
                 new Claim(JwtRegisteredClaimNames.Email, user.Email),
                 new Claim(ClaimTypes.Name, user.Name),

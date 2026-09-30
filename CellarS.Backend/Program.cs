@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.IdentityModel.JsonWebTokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -46,18 +47,20 @@ builder.Services
         {
             OnTokenValidated = async context =>
             {
-                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                var db = context.HttpContext.RequestServices
+                    .GetRequiredService<AppDbContext>();
 
-                if (context.SecurityToken is JwtSecurityToken jwt)
+                var rawToken = context.SecurityToken switch
                 {
-                    var rawToken = jwt.RawData;
+                    JsonWebToken jwt => jwt.EncodedToken,
+                    JwtSecurityToken jwt => jwt.RawData,
+                    _ => null
+                };
 
-                    var isRevoked = await db.RevokedTokens.AnyAsync(rt => rt.Token == rawToken);
-
-                    if (isRevoked)
-                    {
-                        context.Fail("Token revoked.");
-                    }
+                if (rawToken is null ||
+                    await db.RevokedTokens.AnyAsync(rt => rt.Token == rawToken))
+                {
+                    context.Fail("Token revoked or unsupported.");
                 }
             }
         };

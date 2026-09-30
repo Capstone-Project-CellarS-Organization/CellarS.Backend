@@ -10,6 +10,7 @@ public class User
     public string PasswordHash { get; set; } = null!;
     public DateTime CreatedAt { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool UseDyslexicFont { get; set; }
     public string? ProfilePictureUrl { get; set; }
 
     public int RoleId { get; set; }

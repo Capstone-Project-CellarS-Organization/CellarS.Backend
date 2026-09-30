@@ -514,6 +514,9 @@ namespace CellarS.Backend.Migrations
                     b.Property<int>("RoleId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("UseDyslexicFont")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("UserId");
 
                     b.HasIndex("RoleId");
