@@ -31,29 +31,79 @@ namespace CellarS.Backend.Controllers
             _config = config;
         }
         
+        [Authorize]
+        [HttpGet("/api/me")]
+        public async Task<ActionResult<object>> Me()
+        {
+            var subject = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
+                ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+            if (!int.TryParse(subject, out var userId))
+            {
+                return Unauthorized(new { error = "Invalid user token." });
+            }
+
+            var user = await _context.Users
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.UserId == userId && u.IsActive);
+
+            if (user == null)
+            {
+                return Unauthorized(new { error = "User account is unavailable." });
+            }
+
+            return Ok(new
+            {
+                user = new AuthUserResponse
+                {
+                    Id = user.UserId.ToString(),
+                    Name = user.Name,
+                    Email = user.Email,
+                    Role = user.Role.Name
+                }
+            });
+        }
+
         // Post: api/auth/register
         [HttpPost("register")]
         public async Task<ActionResult<AuthResponse>> Register([FromBody] RegisterRequest request)
         {
-            // Check if email already exists
-            var existing = await _context.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
-            if (existing != null)
+            if (!request.Agreed)
             {
-                return BadRequest("Email is already registered.");
+                return BadRequest(new { error = "You must agree to the terms." });
             }
 
-            // Find role
-            var role = await _context.Roles.FirstOrDefaultAsync(r => r.Name == request.RoleName);
+            if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+            {
+                return BadRequest(new { error = "Name, email, and password are required." });
+            }
+
+            var roleName = request.RoleName?.Trim();
+            if (!string.Equals(roleName, "Reader", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(roleName, "Student", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { error = "Registration is currently available for Reader or Student." });
+            }
+            roleName = string.Equals(roleName, "Student", StringComparison.OrdinalIgnoreCase) ? "Student" : "Reader";
+
+            var email = request.Email.Trim().ToLowerInvariant();
+            var existing = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+            if (existing != null)
+            {
+                return BadRequest(new { error = "Email is already registered." });
+            }
+
+            var role = await _context.Roles.FirstOrDefaultAsync(r => r.Name == roleName);
             if (role == null)
             {
-                return BadRequest($"Role '{request.RoleName}' does not exist.");
+                return BadRequest(new { error = $"Role '{roleName}' does not exist." });
             }
 
             // Create user
             var user = new User
             {
-                Email = request.Email,
-                Name = request.Name,
+                Email = email,
+                Name = request.Name.Trim(),
                 RoleId = role.RoleId,
                 CreatedAt = DateTime.UtcNow,
                 IsActive = true,
@@ -114,11 +164,16 @@ namespace CellarS.Backend.Controllers
 
             return new AuthResponse
             {
-                Token = token,
+                AccessToken = token,
+                TokenType = "Bearer",
                 ExpiresAt = expiresAt,
-                Email = user.Email,
-                Name = user.Name,
-                Role = role.Name
+                User = new AuthUserResponse
+                {
+                    Id = user.UserId.ToString(),
+                    Name = user.Name,
+                    Email = user.Email,
+                    Role = role.Name
+                }
             };
         }
 
@@ -126,19 +181,25 @@ namespace CellarS.Backend.Controllers
         [HttpPost("login")]
         public async Task<ActionResult<AuthResponse>> Login([FromBody] LoginRequest request)
         {
+            if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrEmpty(request.Password))
+            {
+                return BadRequest(new { error = "Email and password are required." });
+            }
+
+            var email = request.Email.Trim().ToLowerInvariant();
             var user = await _context.Users
                 .Include(u => u.Role)
-                .FirstOrDefaultAsync(u => u.Email == request.Email);
+                .FirstOrDefaultAsync(u => u.Email.ToLower() == email);
 
             if (user == null || !user.IsActive)
             {
-                return Unauthorized("Invalid email or password.");
+                return Unauthorized(new { error = "Invalid email or password." });
             }
 
             var result = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
             if (result == PasswordVerificationResult.Failed)
             {
-                return Unauthorized("Invalid email or password.");
+                return Unauthorized(new { error = "Invalid email or password." });
             }
 
             if (!user.IsActive)
@@ -150,11 +211,16 @@ namespace CellarS.Backend.Controllers
 
             return new AuthResponse
             {
-                Token = token,
+                AccessToken = token,
+                TokenType = "Bearer",
                 ExpiresAt = expiresAt,
-                Email = user.Email,
-                Name = user.Name,
-                Role = user.Role.Name
+                User = new AuthUserResponse
+                {
+                    Id = user.UserId.ToString(),
+                    Name = user.Name,
+                    Email = user.Email,
+                    Role = user.Role.Name
+                }
             };
         }
 
