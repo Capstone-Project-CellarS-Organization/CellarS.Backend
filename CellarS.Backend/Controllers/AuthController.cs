@@ -20,15 +20,18 @@ namespace CellarS.Backend.Controllers
         private readonly AppDbContext _context;
         private readonly IPasswordHasher<User> _passwordHasher;
         private readonly IConfiguration _config;
+        private readonly IWebHostEnvironment _environment;
 
         public AuthController(
             AppDbContext context,
             IPasswordHasher<User> passwordHasher,
-            IConfiguration config)
+            IConfiguration config,
+            IWebHostEnvironment environment)
         {
             _context = context;
             _passwordHasher = passwordHasher;
             _config = config;
+            _environment = environment;
         }
         
         [Authorize]
@@ -278,9 +281,23 @@ namespace CellarS.Backend.Controllers
         [HttpPost("create-admin")]
         public async Task<IActionResult> CreateAdmin()
         {
-            var passwordHasher = new PasswordHasher<User>();
-            var adminRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Admin");
+            if (!_environment.IsDevelopment())
+            {
+                return NotFound();
+            }
 
+            var adminRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "Admin");
+            if (adminRole == null)
+            {
+                return BadRequest(new { error = "Admin role is not configured." });
+            }
+
+            if (await _context.Users.AnyAsync(u => u.Email == "admin@cellars.com"))
+            {
+                return Conflict(new { error = "The development admin account already exists." });
+            }
+
+            var passwordHasher = new PasswordHasher<User>();
             var user = new User
             {
                 Email = "admin@cellars.com",
