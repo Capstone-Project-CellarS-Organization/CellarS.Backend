@@ -5,6 +5,7 @@ using CellarS.Backend.Models;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.Sqlite;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,8 +15,22 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOpenApi();
 
 // DbContext configuration
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? "Data Source=app.db";
+var databasePath = new SqliteConnectionStringBuilder(connectionString).DataSource;
+if (!string.IsNullOrWhiteSpace(databasePath)
+    && databasePath != ":memory:"
+    && !databasePath.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+{
+    var databaseDirectory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+    if (!string.IsNullOrEmpty(databaseDirectory))
+    {
+        Directory.CreateDirectory(databaseDirectory);
+    }
+}
+
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
+    options.UseSqlite(connectionString));
 
 // Password hasher for hashing/verifying passwords
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
@@ -87,10 +102,6 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-using (var scope = app.Services.CreateScope())
-{
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await db.Database.EnsureCreatedAsync();
-}
+await DatabaseInitializer.InitializeAsync(app.Services);
 
 app.Run();
