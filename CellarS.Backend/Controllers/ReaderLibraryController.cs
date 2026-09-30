@@ -29,21 +29,18 @@ public sealed class ReaderLibraryController : ControllerBase
         var books = await _context.ReaderLibraries
             .Where(entry => entry.ReaderId == userId)
             .OrderByDescending(entry => entry.AddedAt)
-            .Select(entry => entry.Book)
-            .Include(book => book.Publisher)
-            .ThenInclude(publisher => publisher.User)
-            .Select(book => new BookResponse
+            .Select(entry => new BookResponse
             {
-                BookId = book.BookId,
-                Title = book.Title,
-                Author = book.Author,
-                Genre = book.Genre,
-                Description = book.Description,
-                ISBN = book.ISBN,
-                PublishedAt = book.PublishedAt,
-                CoverImageUrl = book.CoverImageUrl,
-                Status = book.Status,
-                PublisherName = book.Publisher.CompanyName ?? book.Publisher.User.Name
+                BookId = entry.Book.BookId,
+                Title = entry.Book.Title,
+                Author = entry.Book.Author,
+                Genre = entry.Book.Genre,
+                Description = entry.Book.Description,
+                ISBN = entry.Book.ISBN,
+                PublishedAt = entry.Book.PublishedAt,
+                CoverImageUrl = entry.Book.CoverImageUrl,
+                Status = entry.Book.Status,
+                PublisherName = entry.Book.Publisher.CompanyName ?? entry.Book.Publisher.User.Name
             })
             .ToListAsync();
 
