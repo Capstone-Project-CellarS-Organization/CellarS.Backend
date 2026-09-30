@@ -155,7 +155,8 @@ namespace CellarS.Backend.Controllers
                 ExpiresAt = expiresAt,
                 Email = user.Email,
                 Name = user.Name,
-                Role = user.Role.Name
+                Role = user.Role.Name,
+                UseDyslexicFont = user.UseDyslexicFont
             };
         }
 

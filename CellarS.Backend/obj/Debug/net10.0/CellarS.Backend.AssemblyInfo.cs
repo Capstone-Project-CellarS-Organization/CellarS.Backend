@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("CellarS.Backend")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+4c28bac6daa598757a0168e38f46b3fa6449e46d")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+4c79208556c4b8468cc0d7ca4c9d4297733df679")]
 [assembly: System.Reflection.AssemblyProductAttribute("CellarS.Backend")]
 [assembly: System.Reflection.AssemblyTitleAttribute("CellarS.Backend")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
