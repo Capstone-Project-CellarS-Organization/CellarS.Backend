@@ -24,7 +24,7 @@ public sealed class BookContentController : ControllerBase
 
     [HttpPost]
     [Authorize(Roles = "Publisher")]
-    [RequestSizeLimit(MaximumPdfSize)]
+    [RequestSizeLimit(MaximumPdfSize + 64 * 1024)]
     public async Task<IActionResult> Upload(int bookId, IFormFile file, CancellationToken cancellationToken)
     {
         if (!TryGetUserId(out var userId))
