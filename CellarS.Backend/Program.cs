@@ -1,4 +1,3 @@
-using System.IdentityModel.Tokens.Jwt;
 using System.Text;
 using CellarS.Backend.Data;
 using CellarS.Backend.Models;
@@ -63,16 +62,18 @@ builder.Services
             {
                 var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
 
-                if (context.SecurityToken is JwtSecurityToken jwt)
+                var authorizationHeader = context.Request.Headers.Authorization.ToString();
+                if (!authorizationHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
                 {
-                    var rawToken = jwt.RawData;
+                    context.Fail("Bearer token not found.");
+                    return;
+                }
 
-                    var isRevoked = await db.RevokedTokens.AnyAsync(rt => rt.Token == rawToken);
-
-                    if (isRevoked)
-                    {
-                        context.Fail("Token revoked.");
-                    }
+                var rawToken = authorizationHeader["Bearer ".Length..].Trim();
+                var isRevoked = await db.RevokedTokens.AnyAsync(rt => rt.Token == rawToken);
+                if (isRevoked)
+                {
+                    context.Fail("Token revoked.");
                 }
             }
         };
