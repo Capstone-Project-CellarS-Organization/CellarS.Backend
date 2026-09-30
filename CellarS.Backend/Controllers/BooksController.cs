@@ -6,7 +6,6 @@ using CellarS.Backend.Models.DTO;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Build.Tasks;
 using Microsoft.EntityFrameworkCore;
 
 namespace CellarS.Backend.Controllers
