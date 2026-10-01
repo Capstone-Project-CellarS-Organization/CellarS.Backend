@@ -16,20 +16,31 @@ builder.Services.AddOpenApi();
 // DbContext configuration
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? "Data Source=app.db";
-var databasePath = new SqliteConnectionStringBuilder(connectionString).DataSource;
-if (!string.IsNullOrWhiteSpace(databasePath)
-    && databasePath != ":memory:"
-    && !databasePath.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+var databaseProvider = builder.Configuration["Database:Provider"] ?? "Sqlite";
+if (string.Equals(databaseProvider, "SqlServer", StringComparison.OrdinalIgnoreCase))
 {
-    var databaseDirectory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
-    if (!string.IsNullOrEmpty(databaseDirectory))
-    {
-        Directory.CreateDirectory(databaseDirectory);
-    }
+    builder.Services.AddDbContext<SqlServerDbContext>(options =>
+        options.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure()));
+    builder.Services.AddScoped<AppDbContext>(services =>
+        services.GetRequiredService<SqlServerDbContext>());
 }
+else
+{
+    var databasePath = new SqliteConnectionStringBuilder(connectionString).DataSource;
+    if (!string.IsNullOrWhiteSpace(databasePath)
+        && databasePath != ":memory:"
+        && !databasePath.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+    {
+        var databaseDirectory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+        if (!string.IsNullOrEmpty(databaseDirectory))
+        {
+            Directory.CreateDirectory(databaseDirectory);
+        }
+    }
 
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(connectionString));
+    builder.Services.AddDbContext<AppDbContext>(options =>
+        options.UseSqlite(connectionString));
+}
 
 // Password hasher for hashing/verifying passwords
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
