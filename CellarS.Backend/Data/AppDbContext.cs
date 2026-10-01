@@ -218,6 +218,10 @@ public class AppDbContext : DbContext
 
         // ---------- RevokedToken ----------
         modelBuilder.Entity<RevokedToken>()
+            .Property(rt => rt.Token)
+            .HasMaxLength(850);
+
+        modelBuilder.Entity<RevokedToken>()
             .HasIndex(rt => rt.Token)
             .IsUnique();
     }

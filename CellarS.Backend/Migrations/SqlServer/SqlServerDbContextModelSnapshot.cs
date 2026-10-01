@@ -403,7 +403,8 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.Property<string>("Token")
                         .IsRequired()
-                        .HasColumnType("nvarchar(450)");
+                        .HasMaxLength(850)
+                        .HasColumnType("nvarchar(850)");
 
                     b.HasKey("Id");
 
