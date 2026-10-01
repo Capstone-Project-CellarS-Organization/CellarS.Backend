@@ -175,7 +175,8 @@ namespace CellarS.Backend.Controllers
                     Id = user.UserId.ToString(),
                     Name = user.Name,
                     Email = user.Email,
-                    Role = role.Name
+                    Role = user.Role.Name,
+                    UseDyslexicFont = user.UseDyslexicFont
                 }
             };
         }
@@ -222,7 +223,8 @@ namespace CellarS.Backend.Controllers
                     Id = user.UserId.ToString(),
                     Name = user.Name,
                     Email = user.Email,
-                    Role = user.Role.Name
+                    Role = user.Role.Name,
+                    UseDyslexicFont = user.UseDyslexicFont
                 }
             };
         }
@@ -336,6 +338,7 @@ namespace CellarS.Backend.Controllers
 
             var claims = new List<Claim>
             {
+                new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
                 new Claim(JwtRegisteredClaimNames.Sub, user.UserId.ToString()),
                 new Claim(JwtRegisteredClaimNames.Email, user.Email),
                 new Claim(ClaimTypes.Name, user.Name),

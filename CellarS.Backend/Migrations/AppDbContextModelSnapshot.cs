@@ -15,7 +15,7 @@ namespace CellarS.Backend.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.0");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.12");
 
             modelBuilder.Entity("CellarS.Backend.Models.Admin", b =>
                 {
@@ -512,6 +512,9 @@ namespace CellarS.Backend.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("RoleId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("UseDyslexicFont")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("UserId");
