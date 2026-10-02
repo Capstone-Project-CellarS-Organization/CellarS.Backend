@@ -1,3 +1,6 @@
+using Amazon;
+using Amazon.Polly;
+using CellarS.Backend.Services;
 using System.Text;
 using CellarS.Backend.Data;
 using CellarS.Backend.Models;
@@ -91,6 +94,14 @@ builder.Services
     });
 
 builder.Services.AddAuthorization();
+
+// AWS Polly Text-to-Speech
+builder.Services.AddSingleton<IAmazonPolly>(_ =>
+{
+    return new AmazonPollyClient(RegionEndpoint.CACentral1);
+});
+
+builder.Services.AddScoped<PollyTtsService>();
 
 builder.Services.AddControllers();
 
