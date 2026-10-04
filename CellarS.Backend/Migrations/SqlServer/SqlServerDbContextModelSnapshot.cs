@@ -538,6 +538,9 @@ namespace CellarS.Backend.Migrations.SqlServer
                     b.Property<int>("RoleId")
                         .HasColumnType("int");
 
+                    b.Property<bool>("UseDyslexicFont")
+                        .HasColumnType("bit");
+
                     b.HasKey("UserId");
 
                     b.HasIndex("RoleId");

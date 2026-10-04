@@ -1,5 +1,6 @@
 using Amazon;
 using Amazon.Polly;
+using Amazon.BedrockRuntime;
 using CellarS.Backend.Services;
 using System.Text;
 using CellarS.Backend.Data;
@@ -102,6 +103,14 @@ builder.Services.AddSingleton<IAmazonPolly>(_ =>
 });
 
 builder.Services.AddScoped<PollyTtsService>();
+
+// AWS Bedrock AI Simplify
+builder.Services.AddSingleton<IAmazonBedrockRuntime>(_ =>
+{
+    return new AmazonBedrockRuntimeClient(RegionEndpoint.USEast1);
+});
+
+builder.Services.AddScoped<BedrockAiService>();
 
 builder.Services.AddControllers();
 
