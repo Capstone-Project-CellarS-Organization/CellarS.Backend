@@ -10,20 +10,14 @@ namespace CellarS.Backend.Migrations.SqlServer
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<bool>(
-                name: "UseDyslexicFont",
-                table: "Users",
-                type: "bit",
-                nullable: false,
-                defaultValue: false);
+            // UseDyslexicFont already exists in Azure SQL.
+            // No schema change is required.
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropColumn(
-                name: "UseDyslexicFont",
-                table: "Users");
+            // No rollback action is required.
         }
     }
 }
