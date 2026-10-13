@@ -18,8 +18,12 @@ public sealed class BookContentController : ControllerBase
     public BookContentController(AppDbContext db, IConfiguration configuration, IWebHostEnvironment environment)
     {
         _db = db;
-        _contentDirectory = Path.GetFullPath(configuration["BookContent:StoragePath"]
-            ?? Path.Combine(environment.ContentRootPath, "App_Data", "book-content"));
+        var configuredPath = configuration["BookContent:StoragePath"];
+        var homeDirectory = Environment.GetEnvironmentVariable("HOME");
+        var defaultPath = environment.IsDevelopment() || string.IsNullOrWhiteSpace(homeDirectory)
+            ? Path.Combine(environment.ContentRootPath, "App_Data", "book-content")
+            : Path.Combine(homeDirectory, "data", "book-content");
+        _contentDirectory = Path.GetFullPath(configuredPath ?? defaultPath);
     }
 
     [HttpPost]

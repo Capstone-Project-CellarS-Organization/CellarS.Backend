@@ -20,3 +20,7 @@ For Azure App Service, set these application settings. Keep the SMTP username an
 The SQL Server migration adds email-verification fields to `Users`. The reader font preference already has its own migration on this branch. Existing rows stay verified by default. The backend applies pending SQL Server migrations at startup.
 
 The Swift app uses `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/resend-verification`, and `GET /api/me`. Email confirmation uses the link’s `GET /api/auth/verify-email` page followed by its form `POST`. Reader font persistence uses `PUT /api/readers/me/preferences`.
+
+## Azure App Service book files
+
+Set `BookContent__StoragePath` only if you want to override the default. In Development, PDFs are stored under `App_Data/book-content`. In an App Service deployment, the default is `HOME/data/book-content`, which keeps uploads out of the deploy package directory.
