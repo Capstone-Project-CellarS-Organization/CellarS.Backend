@@ -33,7 +33,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasKey("UserId");
 
-                    b.ToTable("Admins", (string)null);
+                    b.ToTable("Admins");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Book", b =>
@@ -67,6 +67,10 @@ namespace CellarS.Backend.Migrations.SqlServer
                     b.Property<string>("ISBN")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("LicenseName")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("datetime2");
 
@@ -75,6 +79,14 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.Property<string>("RejectedReason")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RightsEvidenceUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("RightsType")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -90,7 +102,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("PublisherId");
 
-                    b.ToTable("Books", (string)null);
+                    b.ToTable("Books");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.BookApprovalHistory", b =>
@@ -123,7 +135,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("BookId");
 
-                    b.ToTable("BookApprovalHistories", (string)null);
+                    b.ToTable("BookApprovalHistories");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Class", b =>
@@ -158,7 +170,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("EducatorId");
 
-                    b.ToTable("Classes", (string)null);
+                    b.ToTable("Classes");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.ClassBook", b =>
@@ -184,7 +196,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("BookId");
 
-                    b.ToTable("ClassBooks", (string)null);
+                    b.ToTable("ClassBooks");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.DownloadEvent", b =>
@@ -210,7 +222,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("ReaderId");
 
-                    b.ToTable("DownloadEvents", (string)null);
+                    b.ToTable("DownloadEvents");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Educator", b =>
@@ -229,7 +241,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasKey("UserId");
 
-                    b.ToTable("Educators", (string)null);
+                    b.ToTable("Educators");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Loan", b =>
@@ -268,7 +280,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("ReaderId");
 
-                    b.ToTable("Loans", (string)null);
+                    b.ToTable("Loans");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Publisher", b =>
@@ -284,7 +296,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasKey("UserId");
 
-                    b.ToTable("Publishers", (string)null);
+                    b.ToTable("Publishers");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Reader", b =>
@@ -306,7 +318,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasKey("UserId");
 
-                    b.ToTable("Readers", (string)null);
+                    b.ToTable("Readers");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.ReaderLibrary", b =>
@@ -328,7 +340,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("BookId");
 
-                    b.ToTable("ReaderLibraries", (string)null);
+                    b.ToTable("ReaderLibraries");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.ReadingProgress", b =>
@@ -352,7 +364,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("BookId");
 
-                    b.ToTable("ReadingProgressEntries", (string)null);
+                    b.ToTable("ReadingProgressEntries");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Recommendation", b =>
@@ -387,7 +399,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("Recommendations", (string)null);
+                    b.ToTable("Recommendations");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.RevokedToken", b =>
@@ -411,7 +423,7 @@ namespace CellarS.Backend.Migrations.SqlServer
                     b.HasIndex("Token")
                         .IsUnique();
 
-                    b.ToTable("RevokedTokens", (string)null);
+                    b.ToTable("RevokedTokens");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Role", b =>
@@ -431,7 +443,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasKey("RoleId");
 
-                    b.ToTable("Roles", (string)null);
+                    b.ToTable("Roles");
 
                     b.HasData(
                         new
@@ -485,7 +497,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasKey("UserId");
 
-                    b.ToTable("Students", (string)null);
+                    b.ToTable("Students");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.StudentClass", b =>
@@ -503,7 +515,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("ClassId");
 
-                    b.ToTable("StudentClasses", (string)null);
+                    b.ToTable("StudentClasses");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.User", b =>
@@ -557,7 +569,7 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.HasIndex("RoleId");
 
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users");
                 });
 
             modelBuilder.Entity("CellarS.Backend.Models.Admin", b =>

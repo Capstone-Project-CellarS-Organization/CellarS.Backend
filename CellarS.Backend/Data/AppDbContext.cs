@@ -40,6 +40,9 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<User>().Property(user => user.EmailVerified).HasDefaultValue(true);
         modelBuilder.Entity<User>().Property(user => user.EmailVerificationTokenHash).HasMaxLength(64);
+        modelBuilder.Entity<Book>().Property(book => book.RightsType).HasMaxLength(32);
+        modelBuilder.Entity<Book>().Property(book => book.LicenseName).HasMaxLength(128);
+        modelBuilder.Entity<Book>().Property(book => book.RightsEvidenceUrl).HasMaxLength(2048);
 
         // ---------- 1:1 Profile Entities (shared PK = UserId) ----------
 

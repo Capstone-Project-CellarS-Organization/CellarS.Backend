@@ -3,6 +3,7 @@ using System.Security.Claims;
 using CellarS.Backend.Data;
 using CellarS.Backend.Models;
 using CellarS.Backend.Models.DTO;
+using CellarS.Backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -15,10 +16,12 @@ namespace CellarS.Backend.Controllers
     public class BooksController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly string _contentDirectory;
 
-        public BooksController(AppDbContext context)
+        public BooksController(AppDbContext context, IConfiguration configuration, IWebHostEnvironment environment)
         {
             _context = context;
+            _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
         }
 
         // Helper to get current UserId from JWT
@@ -38,6 +41,12 @@ namespace CellarS.Backend.Controllers
         [Authorize(Roles = "Publisher")]
         public async Task<ActionResult<BookResponse>> CreateBook([FromBody] CreateBookRequest request)
         {
+            if (!request.RightsConfirmed
+                || !BookRightsPolicy.IsBorrowable(request.RightsType, request.LicenseName, request.RightsEvidenceUrl))
+            {
+                return BadRequest(new { error = "Choose Public Domain or Open License, provide an HTTPS source or license URL, and confirm that you have the right to share this book." });
+            }
+
             var userId = GetCurrentUserId();
 
             // Verify that the user is actually a publisher
@@ -59,6 +68,9 @@ namespace CellarS.Backend.Controllers
                 ISBN = request.ISBN,
                 PublishedAt = request.PublishedAt,
                 CoverImageUrl = request.CoverImageUrl,
+                RightsType = request.RightsType,
+                LicenseName = request.LicenseName,
+                RightsEvidenceUrl = request.RightsEvidenceUrl,
                 Status = "Pending",
                 PublisherId = publisher.UserId,
                 ApprovedAt = null,
@@ -79,11 +91,53 @@ namespace CellarS.Backend.Controllers
                 ISBN = book.ISBN,
                 PublishedAt = book.PublishedAt,
                 CoverImageUrl = book.CoverImageUrl,
+                RightsType = book.RightsType,
+                LicenseName = book.LicenseName,
+                RightsEvidenceUrl = book.RightsEvidenceUrl,
                 Status = book.Status,
                 PublisherName = publisher.CompanyName ?? publisher.User.Name
             };
 
             return CreatedAtAction(nameof(GetBookById), new { id = book.BookId }, response);
+        }
+
+        [HttpPut("{id:int}/rights")]
+        [Authorize(Roles = "Publisher")]
+        public async Task<IActionResult> UpdateBookRights(int id, [FromBody] UpdateBookRightsRequest request)
+        {
+            if (!request.RightsConfirmed
+                || !BookRightsPolicy.IsBorrowable(request.RightsType, request.LicenseName, request.RightsEvidenceUrl))
+            {
+                return BadRequest(new { error = "Choose Public Domain or Open License, provide an HTTPS source or license URL, and confirm that you have the right to share this book." });
+            }
+
+            var userId = GetCurrentUserId();
+            var book = await _context.Books.FirstOrDefaultAsync(item => item.BookId == id && item.PublisherId == userId);
+            if (book == null)
+            {
+                return NotFound(new { error = "Book not found for this publisher." });
+            }
+
+            book.RightsType = request.RightsType;
+            book.LicenseName = request.LicenseName;
+            book.RightsEvidenceUrl = request.RightsEvidenceUrl;
+            book.Status = "Pending";
+            book.ApprovedAt = null;
+            book.ApprovedById = null;
+            book.RejectedReason = null;
+
+            var activeLoans = await _context.Loans
+                .Where(loan => loan.BookId == id && loan.Status == "Active" && loan.ReturnedAt == null)
+                .ToListAsync();
+            foreach (var loan in activeLoans)
+            {
+                loan.Status = "Expired";
+            }
+
+            var libraryEntries = await _context.ReaderLibraries.Where(entry => entry.BookId == id).ToListAsync();
+            _context.ReaderLibraries.RemoveRange(libraryEntries);
+            await _context.SaveChangesAsync();
+            return Ok(new { message = "Rights information updated. The book is pending review before it can be borrowed again." });
         }
 
         // Admin: Approve a book
@@ -103,6 +157,16 @@ namespace CellarS.Backend.Controllers
             if (book == null)
             {
                 return NotFound("Book not found.");
+            }
+
+            if (!book.HasBorrowableRights)
+            {
+                return BadRequest(new { error = "This book cannot be approved until its public-domain or open-license evidence is complete." });
+            }
+
+            if (!System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId)))
+            {
+                return BadRequest(new { error = "Upload the reader-ready PDF before approving this book." });
             }
 
             book.Status = "Approved";
@@ -192,6 +256,9 @@ namespace CellarS.Backend.Controllers
                 ISBN = book.ISBN,
                 PublishedAt = book.PublishedAt,
                 CoverImageUrl = book.CoverImageUrl,
+                RightsType = book.RightsType,
+                LicenseName = book.LicenseName,
+                RightsEvidenceUrl = book.RightsEvidenceUrl,
                 Status = book.Status,
                 PublisherName = publisher.CompanyName ?? publisher.User.Name
             });
@@ -209,7 +276,8 @@ namespace CellarS.Backend.Controllers
                 .ThenInclude(p => p.User)
                 .FirstOrDefaultAsync(b => b.BookId == id && b.Status == "Approved");
 
-            if (book == null)
+            if (book == null || !book.HasBorrowableRights
+                || !System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId)))
             {
                 return NotFound("Book not found or not approved.");
             }
@@ -224,6 +292,9 @@ namespace CellarS.Backend.Controllers
                 ISBN = book.ISBN,
                 PublishedAt = book.PublishedAt,
                 CoverImageUrl = book.CoverImageUrl,
+                RightsType = book.RightsType,
+                LicenseName = book.LicenseName,
+                RightsEvidenceUrl = book.RightsEvidenceUrl,
                 Status = book.Status,
                 PublisherName = book.Publisher.CompanyName ?? book.Publisher.User.Name
             };
@@ -242,6 +313,9 @@ namespace CellarS.Backend.Controllers
                 .Where(b => b.Status == "Approved")
                 .ToListAsync();
 
+            books = books.Where(book => book.HasBorrowableRights
+                && System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId))).ToList();
+
             var response = books.Select(book => new BookResponse
             {
                 BookId = book.BookId,
@@ -252,6 +326,9 @@ namespace CellarS.Backend.Controllers
                 ISBN = book.ISBN,
                 PublishedAt = book.PublishedAt,
                 CoverImageUrl = book.CoverImageUrl,
+                RightsType = book.RightsType,
+                LicenseName = book.LicenseName,
+                RightsEvidenceUrl = book.RightsEvidenceUrl,
                 Status = book.Status,
                 PublisherName = book.Publisher.CompanyName ?? book.Publisher.User.Name
             });

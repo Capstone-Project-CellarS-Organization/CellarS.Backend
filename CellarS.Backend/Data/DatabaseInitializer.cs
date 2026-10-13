@@ -20,6 +20,7 @@ public static class DatabaseInitializer
         else
         {
             await db.Database.EnsureCreatedAsync();
+            await EnsureSqliteBookRightsColumnsAsync(db);
         }
 
         if (!await db.Books.AnyAsync())
@@ -54,33 +55,39 @@ public static class DatabaseInitializer
             db.Books.AddRange(
                 new Book
                 {
-                    Title = "The Hobbit",
-                    Author = "J.R.R. Tolkien",
-                    Genre = "Fantasy",
-                    Description = "Bilbo Baggins leaves his comfortable home on an unexpected journey with a company of dwarves.",
-                    CoverImageUrl = "TH",
+                    Title = "Pride and Prejudice",
+                    Author = "Jane Austen",
+                    Genre = "Romance",
+                    Description = "A public-domain novel. Add a reader-ready edition from the linked source before borrowing.",
+                    CoverImageUrl = "PrideAndPrejudice",
+                    RightsType = BookRightsPolicy.PublicDomain,
+                    RightsEvidenceUrl = "https://www.gutenberg.org/ebooks/1342",
                     PublisherId = publisherUser.UserId,
                     Status = "Approved",
                     ApprovedAt = DateTime.UtcNow
                 },
                 new Book
                 {
-                    Title = "The Fellowship of the Ring",
-                    Author = "J.R.R. Tolkien",
-                    Genre = "Fantasy",
-                    Description = "Frodo Baggins begins a dangerous journey to destroy the One Ring.",
-                    CoverImageUrl = "TFOTR",
+                    Title = "Frankenstein; or, The Modern Prometheus",
+                    Author = "Mary Shelley",
+                    Genre = "Gothic Fiction",
+                    Description = "A public-domain novel. Add a reader-ready edition from the linked source before borrowing.",
+                    CoverImageUrl = "Frankenstein",
+                    RightsType = BookRightsPolicy.PublicDomain,
+                    RightsEvidenceUrl = "https://www.gutenberg.org/ebooks/84",
                     PublisherId = publisherUser.UserId,
                     Status = "Approved",
                     ApprovedAt = DateTime.UtcNow
                 },
                 new Book
                 {
-                    Title = "The Two Towers",
-                    Author = "J.R.R. Tolkien",
+                    Title = "Alice's Adventures in Wonderland",
+                    Author = "Lewis Carroll",
                     Genre = "Fantasy",
-                    Description = "The companions continue their struggle against the growing power of Sauron.",
-                    CoverImageUrl = "TTT",
+                    Description = "A public-domain novel. Add a reader-ready edition from the linked source before borrowing.",
+                    CoverImageUrl = "AliceInWonderland",
+                    RightsType = BookRightsPolicy.PublicDomain,
+                    RightsEvidenceUrl = "https://www.gutenberg.org/ebooks/11",
                     PublisherId = publisherUser.UserId,
                     Status = "Approved",
                     ApprovedAt = DateTime.UtcNow
@@ -133,6 +140,54 @@ public static class DatabaseInitializer
         if (!File.Exists(destination))
         {
             File.Copy(sourceFile, destination);
+        }
+    }
+
+    private static async Task EnsureSqliteBookRightsColumnsAsync(AppDbContext db)
+    {
+        var connection = db.Database.GetDbConnection();
+        var openedHere = connection.State != System.Data.ConnectionState.Open;
+        if (openedHere)
+        {
+            await connection.OpenAsync();
+        }
+
+        try
+        {
+            await using var inspect = connection.CreateCommand();
+            inspect.CommandText = "PRAGMA table_info('Books');";
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            await using (var reader = await inspect.ExecuteReaderAsync())
+            {
+                while (await reader.ReadAsync())
+                {
+                    columns.Add(reader.GetString(1));
+                }
+            }
+
+            foreach (var (name, sqlType) in new[]
+            {
+                ("RightsType", "TEXT NULL"),
+                ("LicenseName", "TEXT NULL"),
+                ("RightsEvidenceUrl", "TEXT NULL")
+            })
+            {
+                if (columns.Contains(name))
+                {
+                    continue;
+                }
+
+                await using var alter = connection.CreateCommand();
+                alter.CommandText = $"ALTER TABLE \"Books\" ADD COLUMN \"{name}\" {sqlType};";
+                await alter.ExecuteNonQueryAsync();
+            }
+        }
+        finally
+        {
+            if (openedHere)
+            {
+                await connection.CloseAsync();
+            }
         }
     }
 }

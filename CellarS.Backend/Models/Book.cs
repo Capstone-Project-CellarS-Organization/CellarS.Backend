@@ -12,6 +12,11 @@ public class Book
     public string? ISBN { get; set; }
     public DateTime? PublishedAt { get; set; }
     public string? CoverImageUrl { get; set; }
+    public string? RightsType { get; set; }
+    public string? LicenseName { get; set; }
+    public string? RightsEvidenceUrl { get; set; }
+
+    public bool HasBorrowableRights => BookRightsPolicy.IsBorrowable(RightsType, LicenseName, RightsEvidenceUrl);
 
     public int PublisherId { get; set; }
     public Publisher Publisher { get; set; } = null!;

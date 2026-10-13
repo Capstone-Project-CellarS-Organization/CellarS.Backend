@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using CellarS.Backend.Data;
+using CellarS.Backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -18,12 +19,7 @@ public sealed class BookContentController : ControllerBase
     public BookContentController(AppDbContext db, IConfiguration configuration, IWebHostEnvironment environment)
     {
         _db = db;
-        var configuredPath = configuration["BookContent:StoragePath"];
-        var homeDirectory = Environment.GetEnvironmentVariable("HOME");
-        var defaultPath = environment.IsDevelopment() || string.IsNullOrWhiteSpace(homeDirectory)
-            ? Path.Combine(environment.ContentRootPath, "App_Data", "book-content")
-            : Path.Combine(homeDirectory, "data", "book-content");
-        _contentDirectory = Path.GetFullPath(configuredPath ?? defaultPath);
+        _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
     }
 
     [HttpPost]
@@ -50,7 +46,7 @@ public sealed class BookContentController : ControllerBase
         input.Position = 0;
 
         Directory.CreateDirectory(_contentDirectory);
-        var destination = GetBookPath(bookId);
+        var destination = BookContentStorage.GetBookPath(_contentDirectory, bookId);
         await using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
         await input.CopyToAsync(output, cancellationToken);
         return NoContent();
@@ -63,19 +59,24 @@ public sealed class BookContentController : ControllerBase
         if (!TryGetUserId(out var userId))
             return Unauthorized(new { error = "Invalid user token." });
 
-        var canRead = await _db.ReaderLibraries.AnyAsync(entry => entry.ReaderId == userId
-            && entry.BookId == bookId && entry.Book.Status == "Approved", cancellationToken);
-        if (!canRead)
+        var now = DateTime.UtcNow;
+        var activeLoan = await _db.Loans
+            .Include(loan => loan.Book)
+            .FirstOrDefaultAsync(loan => loan.ReaderId == userId
+                && loan.BookId == bookId
+                && loan.Status == "Active"
+                && loan.ReturnedAt == null
+                && loan.DueAt > now
+                && loan.Book.Status == "Approved", cancellationToken);
+        if (activeLoan == null || !activeLoan.Book.HasBorrowableRights)
             return NotFound(new { error = "This approved book is not in your library." });
 
-        var path = GetBookPath(bookId);
+        var path = BookContentStorage.GetBookPath(_contentDirectory, bookId);
         if (!System.IO.File.Exists(path))
             return NotFound(new { error = "The publisher has not uploaded this book yet." });
 
         return PhysicalFile(path, "application/pdf", enableRangeProcessing: true);
     }
-
-    private string GetBookPath(int bookId) => Path.Combine(_contentDirectory, $"{bookId}.pdf");
 
     private bool TryGetUserId(out int userId)
     {

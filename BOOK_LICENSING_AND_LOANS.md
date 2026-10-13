@@ -1,0 +1,7 @@
+# Book rights and reader loans
+
+Publisher submissions must declare `PublicDomain` or `OpenLicense`, include an HTTPS evidence URL, and confirm that the publisher has the right to share the edition. Open-licensed submissions must also name the license. Administrators review the declaration and evidence before approving a book, and the publisher must upload the reader-ready PDF first. The API catalog and borrowing endpoints exclude books without a PDF and complete rights metadata.
+
+Readers borrow through `POST /api/reader/library/{bookId}`. The backend uses each reader profile's loan settings, which default to 14 days and five concurrent loans. `GET /api/reader/library` returns only approved books with active, unexpired loans; `DELETE` on the same route returns the book. The PDF endpoint checks the active loan and rights again for every server request. The Swift app displays the due date, checks the server entitlement before opening a cached copy, and removes access after expiry. It can use a cached copy offline until the saved due date, subject to the device clock.
+
+The publisher declaration and administrator review are a workflow, not an automated legal opinion. Reviewers must check that the rights apply to the particular edition and that the terms permit redistribution and the app's lending model in the intended jurisdictions. These controls do not prevent screenshots or copying from a user-controlled device.

@@ -3,6 +3,7 @@ using System.Security.Claims;
 using CellarS.Backend.Data;
 using CellarS.Backend.Models;
 using CellarS.Backend.Models.DTO;
+using CellarS.Backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,8 +16,13 @@ namespace CellarS.Backend.Controllers;
 public sealed class ReaderLibraryController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly string _contentDirectory;
 
-    public ReaderLibraryController(AppDbContext context) => _context = context;
+    public ReaderLibraryController(AppDbContext context, IConfiguration configuration, IWebHostEnvironment environment)
+    {
+        _context = context;
+        _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
+    }
 
     [HttpGet]
     public async Task<ActionResult<IEnumerable<BookResponse>>> GetLibrary()
@@ -26,79 +32,150 @@ public sealed class ReaderLibraryController : ControllerBase
             return Unauthorized(new { error = "Invalid user token." });
         }
 
-        var books = await _context.ReaderLibraries
-            .Where(entry => entry.ReaderId == userId)
-            .OrderByDescending(entry => entry.AddedAt)
-            .Select(entry => new BookResponse
+        var now = DateTime.UtcNow;
+        var loans = await _context.Loans
+            .Where(loan => loan.ReaderId == userId
+                && loan.Status == "Active"
+                && loan.ReturnedAt == null
+                && loan.DueAt > now
+                && loan.Book.Status == "Approved")
+            .OrderBy(loan => loan.DueAt)
+            .Select(loan => new BookResponse
             {
-                BookId = entry.Book.BookId,
-                Title = entry.Book.Title,
-                Author = entry.Book.Author,
-                Genre = entry.Book.Genre,
-                Description = entry.Book.Description,
-                ISBN = entry.Book.ISBN,
-                PublishedAt = entry.Book.PublishedAt,
-                CoverImageUrl = entry.Book.CoverImageUrl,
-                Status = entry.Book.Status,
-                PublisherName = entry.Book.Publisher.CompanyName ?? entry.Book.Publisher.User.Name
+                BookId = loan.Book.BookId,
+                Title = loan.Book.Title,
+                Author = loan.Book.Author,
+                Genre = loan.Book.Genre,
+                Description = loan.Book.Description,
+                ISBN = loan.Book.ISBN,
+                PublishedAt = loan.Book.PublishedAt,
+                CoverImageUrl = loan.Book.CoverImageUrl,
+                Status = loan.Book.Status,
+                PublisherName = loan.Book.Publisher.CompanyName ?? loan.Book.Publisher.User.Name,
+                RightsType = loan.Book.RightsType,
+                LicenseName = loan.Book.LicenseName,
+                RightsEvidenceUrl = loan.Book.RightsEvidenceUrl,
+                LoanBorrowedAt = loan.BorrowedAt,
+                LoanDueAt = loan.DueAt,
+                LoanStatus = loan.Status
             })
             .ToListAsync();
 
-        return Ok(books);
+        return Ok(loans.Where(book => BookRightsPolicy.IsBorrowable(
+                book.RightsType, book.LicenseName, book.RightsEvidenceUrl)
+            && System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId))));
     }
 
     [HttpPost("{bookId:int}")]
-    public async Task<IActionResult> AddBook(int bookId)
+    public async Task<IActionResult> BorrowBook(int bookId)
     {
         if (!TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Invalid user token." });
         }
 
-        var readerExists = await _context.Readers.AnyAsync(reader => reader.UserId == userId);
-        if (!readerExists)
+        var reader = await _context.Readers.FirstOrDefaultAsync(item => item.UserId == userId);
+        if (reader == null)
         {
             return Forbid();
         }
 
-        var bookExists = await _context.Books.AnyAsync(book => book.BookId == bookId && book.Status == "Approved");
-        if (!bookExists)
+        var book = await _context.Books.FirstOrDefaultAsync(item => item.BookId == bookId
+            && item.Status == "Approved");
+        if (book == null || !book.HasBorrowableRights)
         {
-            return NotFound(new { error = "Approved book not found." });
+            return NotFound(new { error = "This book is not approved for borrowing or its rights are not documented." });
         }
 
-        var alreadyAdded = await _context.ReaderLibraries.AnyAsync(entry => entry.ReaderId == userId && entry.BookId == bookId);
-        if (!alreadyAdded)
+        if (!System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, bookId)))
+        {
+            return Conflict(new { error = "The publisher has not uploaded the reader-ready PDF yet." });
+        }
+
+        var now = DateTime.UtcNow;
+        var previousLoans = await _context.Loans
+            .Where(loan => loan.ReaderId == userId && loan.BookId == bookId
+                && loan.Status == "Active" && loan.ReturnedAt == null)
+            .ToListAsync();
+        var activeLoan = previousLoans.FirstOrDefault(loan => loan.DueAt > now);
+        if (activeLoan != null)
+        {
+            return Ok(new { message = "You already borrowed this book.", dueAt = activeLoan.DueAt });
+        }
+
+        foreach (var expiredLoan in previousLoans)
+        {
+            expiredLoan.Status = "Expired";
+        }
+
+        var activeLoanCount = await _context.Loans.CountAsync(loan => loan.ReaderId == userId
+            && loan.Status == "Active" && loan.ReturnedAt == null && loan.DueAt > now);
+        var loanLimit = Math.Clamp(reader.MaxLoans, 1, 50);
+        if (activeLoanCount >= loanLimit)
+        {
+            return Conflict(new { error = $"You have reached your limit of {loanLimit} active loans." });
+        }
+
+        var loanDays = Math.Clamp(reader.DefaultLoanDays, 1, 90);
+        var dueAt = now.AddDays(loanDays);
+        _context.Loans.Add(new Loan
+        {
+            ReaderId = userId,
+            BookId = bookId,
+            BorrowedAt = now,
+            DueAt = dueAt,
+            Status = "Active"
+        });
+
+        var libraryEntry = await _context.ReaderLibraries
+            .FirstOrDefaultAsync(entry => entry.ReaderId == userId && entry.BookId == bookId);
+        if (libraryEntry == null)
         {
             _context.ReaderLibraries.Add(new ReaderLibrary
             {
                 ReaderId = userId,
                 BookId = bookId,
-                AddedAt = DateTime.UtcNow,
-                Source = "Manual"
+                AddedAt = now,
+                Source = "Borrowed"
             });
-            await _context.SaveChangesAsync();
+        }
+        else
+        {
+            libraryEntry.AddedAt = now;
+            libraryEntry.Source = "Borrowed";
         }
 
-        return Ok(new { message = "Book added to your library." });
+        await _context.SaveChangesAsync();
+        return Ok(new { message = "Book borrowed.", borrowedAt = now, dueAt, loanDays });
     }
 
     [HttpDelete("{bookId:int}")]
-    public async Task<IActionResult> RemoveBook(int bookId)
+    public async Task<IActionResult> ReturnBook(int bookId)
     {
         if (!TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Invalid user token." });
         }
 
-        var entry = await _context.ReaderLibraries
-            .FirstOrDefaultAsync(item => item.ReaderId == userId && item.BookId == bookId);
-        if (entry == null)
+        var loan = await _context.Loans
+            .Where(item => item.ReaderId == userId && item.BookId == bookId
+                && item.Status == "Active" && item.ReturnedAt == null)
+            .OrderByDescending(item => item.BorrowedAt)
+            .FirstOrDefaultAsync();
+        if (loan == null)
         {
-            return NotFound(new { error = "Book is not in your library." });
+            return NotFound(new { error = "There is no active or expired loan to return." });
         }
 
-        _context.ReaderLibraries.Remove(entry);
+        loan.Status = "Returned";
+        loan.ReturnedAt = DateTime.UtcNow;
+        var libraryEntry = await _context.ReaderLibraries
+            .FirstOrDefaultAsync(item => item.ReaderId == userId && item.BookId == bookId);
+        if (libraryEntry != null)
+        {
+            _context.ReaderLibraries.Remove(libraryEntry);
+        }
+
         await _context.SaveChangesAsync();
         return NoContent();
     }

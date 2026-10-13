@@ -11,4 +11,8 @@ public class CreateBookRequest
     public string? ISBN { get; set; }
     public DateTime? PublishedAt { get; set; }
     public string? CoverImageUrl { get; set; }
+    public string? RightsType { get; set; }
+    public string? LicenseName { get; set; }
+    public string? RightsEvidenceUrl { get; set; }
+    public bool RightsConfirmed { get; set; }
 }

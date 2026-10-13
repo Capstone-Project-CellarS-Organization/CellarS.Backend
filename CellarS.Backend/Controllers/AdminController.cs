@@ -2,6 +2,7 @@ using System.Security.Claims;
 using CellarS.Backend.Data;
 using CellarS.Backend.Models;
 using CellarS.Backend.Models.DTO;
+using CellarS.Backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -18,13 +19,17 @@ namespace CellarS.Backend.Controllers
     {
         private readonly AppDbContext _context;
         private readonly IPasswordHasher<User> _passwordHasher;
+        private readonly string _contentDirectory;
 
         public AdminController(
             AppDbContext context,
-            IPasswordHasher<User> passwordHasher)
+            IPasswordHasher<User> passwordHasher,
+            IConfiguration configuration,
+            IWebHostEnvironment environment)
         {
             _context = context;
             _passwordHasher = passwordHasher;
+            _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
         }
 
         private int GetCurrentUserId()
@@ -134,7 +139,10 @@ namespace CellarS.Backend.Controllers
                 Title = b.Title,
                 Author = b.Author,
                 Status = b.Status,
-                PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name
+                PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name,
+                RightsType = b.RightsType,
+                LicenseName = b.LicenseName,
+                RightsEvidenceUrl = b.RightsEvidenceUrl
             });
 
             return Ok(result);
@@ -173,7 +181,10 @@ namespace CellarS.Backend.Controllers
                 Title = b.Title,
                 Author = b.Author,
                 Status = b.Status,
-                PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name
+                PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name,
+                RightsType = b.RightsType,
+                LicenseName = b.LicenseName,
+                RightsEvidenceUrl = b.RightsEvidenceUrl
             });
 
             return Ok(result);
@@ -195,6 +206,12 @@ namespace CellarS.Backend.Controllers
             if (book == null)
             {
                 return NotFound("Book not found.");
+            }
+
+            if (!BookRightsPolicy.IsBorrowable(book.RightsType, book.LicenseName, book.RightsEvidenceUrl)
+                || !System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId)))
+            {
+                return BadRequest(new { error = "The book needs valid rights evidence and an uploaded reader-ready PDF before approval." });
             }
 
             book.Status = "Approved";
