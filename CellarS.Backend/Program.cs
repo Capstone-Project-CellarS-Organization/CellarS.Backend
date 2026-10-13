@@ -1,10 +1,10 @@
 using Amazon;
 using Amazon.Polly;
 using Amazon.BedrockRuntime;
-using CellarS.Backend.Services;
 using System.Text;
 using CellarS.Backend.Data;
 using CellarS.Backend.Models;
+using CellarS.Backend.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -44,6 +44,16 @@ else
 
     builder.Services.AddDbContext<AppDbContext>(options =>
         options.UseSqlite(connectionString));
+}
+
+// Verification email is logged locally in Development; deployed environments use configured SMTP settings.
+if (builder.Environment.IsDevelopment() && string.IsNullOrWhiteSpace(builder.Configuration["Email:Smtp:Host"]))
+{
+    builder.Services.AddScoped<IVerificationEmailSender, DevelopmentVerificationEmailSender>();
+}
+else
+{
+    builder.Services.AddScoped<IVerificationEmailSender, SmtpVerificationEmailSender>();
 }
 
 // Password hasher for hashing/verifying passwords

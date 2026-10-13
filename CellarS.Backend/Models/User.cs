@@ -10,6 +10,9 @@ public class User
     public string PasswordHash { get; set; } = null!;
     public DateTime CreatedAt { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool EmailVerified { get; set; } = true;
+    public string? EmailVerificationTokenHash { get; set; }
+    public DateTime? EmailVerificationExpiresAt { get; set; }
     public bool UseDyslexicFont { get; set; }
     public string? ProfilePictureUrl { get; set; }
 

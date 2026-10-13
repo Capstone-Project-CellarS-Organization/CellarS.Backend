@@ -1,9 +1,12 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.WebUtilities;
 using CellarS.Backend.Data;
 using CellarS.Backend.Models;
 using CellarS.Backend.Models.DTO;
+using CellarS.Backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -21,17 +24,23 @@ namespace CellarS.Backend.Controllers
         private readonly IPasswordHasher<User> _passwordHasher;
         private readonly IConfiguration _config;
         private readonly IWebHostEnvironment _environment;
+        private readonly IVerificationEmailSender _verificationEmailSender;
+        private readonly ILogger<AuthController> _logger;
 
         public AuthController(
             AppDbContext context,
             IPasswordHasher<User> passwordHasher,
             IConfiguration config,
-            IWebHostEnvironment environment)
+            IWebHostEnvironment environment,
+            IVerificationEmailSender verificationEmailSender,
+            ILogger<AuthController> logger)
         {
             _context = context;
             _passwordHasher = passwordHasher;
             _config = config;
             _environment = environment;
+            _verificationEmailSender = verificationEmailSender;
+            _logger = logger;
         }
         
         [Authorize]
@@ -62,7 +71,8 @@ namespace CellarS.Backend.Controllers
                     Id = user.UserId.ToString(),
                     Name = user.Name,
                     Email = user.Email,
-                    Role = user.Role.Name
+                    Role = user.Role.Name,
+                    UseDyslexicFont = user.UseDyslexicFont
                 }
             });
         }
@@ -110,6 +120,7 @@ namespace CellarS.Backend.Controllers
                 RoleId = role.RoleId,
                 CreatedAt = DateTime.UtcNow,
                 IsActive = true,
+                EmailVerified = false,
                 ProfilePictureUrl = request.ProfilePictureUrl
             };
 
@@ -162,23 +173,14 @@ namespace CellarS.Backend.Controllers
 
             await _context.SaveChangesAsync();
 
-            // Issue JWT Token
-            var token = GenerateJwtToken(user, role.Name, out var expiresAt);
-
-            return new AuthResponse
+            var emailSent = await IssueAndSendVerificationAsync(user);
+            return Ok(new
             {
-                AccessToken = token,
-                TokenType = "Bearer",
-                ExpiresAt = expiresAt,
-                User = new AuthUserResponse
-                {
-                    Id = user.UserId.ToString(),
-                    Name = user.Name,
-                    Email = user.Email,
-                    Role = user.Role.Name,
-                    UseDyslexicFont = user.UseDyslexicFont
-                }
-            };
+                requiresEmailVerification = true,
+                message = emailSent
+                    ? "Your account was created. Check your email for a verification link before signing in."
+                    : "Your account was created, but the verification email could not be sent right now. Try resending it later."
+            });
         }
 
         // Post: api/auth/login
@@ -206,9 +208,13 @@ namespace CellarS.Backend.Controllers
                 return Unauthorized(new { error = "Invalid email or password." });
             }
 
-            if (!user.IsActive)
+            if (!user.EmailVerified)
             {
-                return Unauthorized("User account is suspended.");
+                return Unauthorized(new
+                {
+                    error = "Verify your email before signing in.",
+                    code = "email_verification_required"
+                });
             }
 
             var token = GenerateJwtToken(user, user.Role.Name, out var expiresAt);
@@ -227,6 +233,65 @@ namespace CellarS.Backend.Controllers
                     UseDyslexicFont = user.UseDyslexicFont
                 }
             };
+        }
+
+        [HttpGet("verify-email")]
+        public async Task<IActionResult> VerifyEmail([FromQuery] string email, [FromQuery] string token)
+        {
+            if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(token))
+            {
+                return VerificationError("This verification link is incomplete.");
+            }
+
+            var user = await FindPendingVerificationAsync(email, token);
+            if (user == null)
+            {
+                var alreadyVerified = await _context.Users.AnyAsync(
+                    item => item.Email.ToLower() == email.Trim().ToLowerInvariant() && item.EmailVerified);
+                return alreadyVerified
+                    ? Content(VerificationPage(true, "Your email is already verified. You can sign in to CellarS."), "text/html")
+                    : VerificationError("This verification link is invalid or expired. Return to CellarS and request a new one.");
+            }
+
+            // Show a confirmation form first. Mail-security scanners often open links automatically.
+            return Content(VerificationConfirmPage(user.Email, token), "text/html");
+        }
+
+        [HttpPost("verify-email")]
+        public async Task<IActionResult> ConfirmEmail([FromForm] string email, [FromForm] string token)
+        {
+            var user = await FindPendingVerificationAsync(email, token);
+            if (user == null)
+            {
+                return VerificationError("This verification link is invalid or expired. Return to CellarS and request a new one.");
+            }
+
+            user.EmailVerified = true;
+            user.EmailVerificationTokenHash = null;
+            user.EmailVerificationExpiresAt = null;
+            await _context.SaveChangesAsync();
+            return Content(VerificationPage(true, "Your email is verified. You can return to CellarS and sign in."), "text/html");
+        }
+
+        [HttpPost("resend-verification")]
+        public async Task<IActionResult> ResendVerification([FromBody] ResendVerificationRequest request)
+        {
+            if (!string.IsNullOrWhiteSpace(request.Email))
+            {
+                var email = request.Email.Trim().ToLowerInvariant();
+                var user = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+                if (user is { EmailVerified: false, IsActive: true })
+                {
+                    var emailSent = await IssueAndSendVerificationAsync(user);
+                    if (!emailSent)
+                    {
+                        return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                            new { error = "Email delivery is temporarily unavailable. Please try again later." });
+                    }
+                }
+            }
+
+            return Ok(new { message = "If the account needs verification, a new email has been sent." });
         }
 
         // Post: api/auth/logout
@@ -325,6 +390,83 @@ namespace CellarS.Backend.Controllers
             await _context.SaveChangesAsync();
 
             return Ok("Admin user created.");
+        }
+
+        private async Task<bool> IssueAndSendVerificationAsync(User user)
+        {
+            var rawToken = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+            user.EmailVerificationTokenHash = HashVerificationToken(rawToken);
+            user.EmailVerificationExpiresAt = DateTime.UtcNow.AddHours(
+                _config.GetValue<int?>("Email:VerificationLifetimeHours") ?? 24);
+            await _context.SaveChangesAsync();
+
+            var baseUrl = _config["Email:VerificationBaseUrl"];
+            var verificationPath = Url.ActionLink(nameof(VerifyEmail), values: new { email = user.Email, token = rawToken });
+            var verificationUrl = !string.IsNullOrWhiteSpace(baseUrl)
+                ? $"{baseUrl.TrimEnd('/')}?email={Uri.EscapeDataString(user.Email)}&token={Uri.EscapeDataString(rawToken)}"
+                : verificationPath;
+
+            if (string.IsNullOrWhiteSpace(verificationUrl))
+            {
+                throw new InvalidOperationException("Email:VerificationBaseUrl must be configured when the verification URL cannot be generated from the request.");
+            }
+
+            try
+            {
+                await _verificationEmailSender.SendVerificationAsync(user, verificationUrl, HttpContext.RequestAborted);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError(exception, "Could not send a verification email for user {UserId}.", user.UserId);
+                return false;
+            }
+        }
+
+        private async Task<User?> FindPendingVerificationAsync(string email, string token)
+        {
+            if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(token))
+            {
+                return null;
+            }
+
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            var user = await _context.Users.FirstOrDefaultAsync(item => item.Email.ToLower() == normalizedEmail);
+            if (user is null || user.EmailVerified)
+            {
+                return null;
+            }
+
+            var tokenHash = HashVerificationToken(token);
+            return user.EmailVerificationTokenHash == tokenHash
+                && user.EmailVerificationExpiresAt > DateTime.UtcNow
+                    ? user
+                    : null;
+        }
+
+        private IActionResult VerificationError(string message) => new ContentResult
+        {
+            Content = VerificationPage(false, message),
+            ContentType = "text/html",
+            StatusCode = StatusCodes.Status400BadRequest
+        };
+
+        private static string VerificationConfirmPage(string email, string token)
+        {
+            var safeEmail = System.Net.WebUtility.HtmlEncode(email);
+            var safeToken = System.Net.WebUtility.HtmlEncode(token);
+            return $"<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Confirm email | CellarS</title><body style=\"font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#182323\"><h1>Confirm your email</h1><p>Tap the button to finish verifying your CellarS account.</p><form method=\"post\" action=\"/api/auth/verify-email\"><input type=\"hidden\" name=\"email\" value=\"{safeEmail}\"><input type=\"hidden\" name=\"token\" value=\"{safeToken}\"><button style=\"padding:12px 18px;background:#176b45;color:white;border:0;border-radius:8px;font:inherit\" type=\"submit\">Verify email</button></form></body></html>";
+        }
+
+        private static string HashVerificationToken(string token) =>
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+        private static string VerificationPage(bool succeeded, string message)
+        {
+            var heading = succeeded ? "Email verified" : "Verification link unavailable";
+            var color = succeeded ? "#176b45" : "#8a3b12";
+            var safeMessage = System.Net.WebUtility.HtmlEncode(message);
+            return $"<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{heading} | CellarS</title><body style=\"font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#182323\"><h1 style=\"color:{color}\">{heading}</h1><p>{safeMessage}</p></body></html>";
         }
 
         private string GenerateJwtToken(User user, string roleName, out DateTime expiresAt)

@@ -38,6 +38,9 @@ public class AppDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
 
+        modelBuilder.Entity<User>().Property(user => user.EmailVerified).HasDefaultValue(true);
+        modelBuilder.Entity<User>().Property(user => user.EmailVerificationTokenHash).HasMaxLength(64);
+
         // ---------- 1:1 Profile Entities (shared PK = UserId) ----------
 
         modelBuilder.Entity<Role>().HasData(
