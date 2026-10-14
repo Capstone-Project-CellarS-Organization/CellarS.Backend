@@ -80,9 +80,16 @@ namespace CellarS.Backend.Migrations.SqlServer
                     b.Property<string>("RejectedReason")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<DateTime?>("RightsConfirmedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("RightsEvidenceUrl")
                         .HasMaxLength(2048)
                         .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("RightsHolderName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<string>("RightsType")
                         .HasMaxLength(32)

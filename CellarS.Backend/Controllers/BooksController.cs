@@ -42,9 +42,10 @@ namespace CellarS.Backend.Controllers
         public async Task<ActionResult<BookResponse>> CreateBook([FromBody] CreateBookRequest request)
         {
             if (!request.RightsConfirmed
+                || string.IsNullOrWhiteSpace(request.RightsHolderName)
                 || !BookRightsPolicy.IsBorrowable(request.RightsType, request.LicenseName, request.RightsEvidenceUrl))
             {
-                return BadRequest(new { error = "Choose Public Domain or Open License, provide an HTTPS source or license URL, and confirm that you have the right to share this book." });
+                return BadRequest(new { error = "Name the rights holder, choose Public Domain or Open License, provide an HTTPS source or license URL, and confirm you can distribute this book." });
             }
 
             var userId = GetCurrentUserId();
@@ -71,6 +72,8 @@ namespace CellarS.Backend.Controllers
                 RightsType = request.RightsType,
                 LicenseName = request.LicenseName,
                 RightsEvidenceUrl = request.RightsEvidenceUrl,
+                RightsHolderName = request.RightsHolderName.Trim(),
+                RightsConfirmedAt = DateTime.UtcNow,
                 Status = "Pending",
                 PublisherId = publisher.UserId,
                 ApprovedAt = null,
@@ -94,6 +97,7 @@ namespace CellarS.Backend.Controllers
                 RightsType = book.RightsType,
                 LicenseName = book.LicenseName,
                 RightsEvidenceUrl = book.RightsEvidenceUrl,
+                RightsHolderName = book.RightsHolderName,
                 Status = book.Status,
                 PublisherName = publisher.CompanyName ?? publisher.User.Name
             };
@@ -106,9 +110,10 @@ namespace CellarS.Backend.Controllers
         public async Task<IActionResult> UpdateBookRights(int id, [FromBody] UpdateBookRightsRequest request)
         {
             if (!request.RightsConfirmed
+                || string.IsNullOrWhiteSpace(request.RightsHolderName)
                 || !BookRightsPolicy.IsBorrowable(request.RightsType, request.LicenseName, request.RightsEvidenceUrl))
             {
-                return BadRequest(new { error = "Choose Public Domain or Open License, provide an HTTPS source or license URL, and confirm that you have the right to share this book." });
+                return BadRequest(new { error = "Name the rights holder, choose Public Domain or Open License, provide an HTTPS source or license URL, and confirm you can distribute this book." });
             }
 
             var userId = GetCurrentUserId();
@@ -121,6 +126,8 @@ namespace CellarS.Backend.Controllers
             book.RightsType = request.RightsType;
             book.LicenseName = request.LicenseName;
             book.RightsEvidenceUrl = request.RightsEvidenceUrl;
+            book.RightsHolderName = request.RightsHolderName.Trim();
+            book.RightsConfirmedAt = DateTime.UtcNow;
             book.Status = "Pending";
             book.ApprovedAt = null;
             book.ApprovedById = null;
@@ -158,6 +165,12 @@ namespace CellarS.Backend.Controllers
             {
                 return NotFound("Book not found.");
             }
+
+            if (book.Status != "Pending")
+                return Conflict(new { error = "Only pending submissions can be approved." });
+            if (!request.RightsReviewed || string.IsNullOrWhiteSpace(book.RightsHolderName)
+                || book.RightsConfirmedAt == null)
+                return BadRequest(new { error = "Review the rights evidence and confirm the named rights holder before approval." });
 
             if (!book.HasBorrowableRights)
             {

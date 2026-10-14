@@ -34,9 +34,11 @@ public sealed class BookContentController : ControllerBase
         if (!string.Equals(Path.GetExtension(file.FileName), ".pdf", StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { error = "Only PDF books are supported." });
 
-        var isOwner = await _db.Books.AnyAsync(book => book.BookId == bookId && book.PublisherId == userId, cancellationToken);
-        if (!isOwner)
+        var book = await _db.Books.FirstOrDefaultAsync(book => book.BookId == bookId && book.PublisherId == userId, cancellationToken);
+        if (book is null)
             return NotFound(new { error = "Book not found for this publisher." });
+        if (book.Status == "Approved")
+            return Conflict(new { error = "Published book files cannot be replaced. Contact an administrator to submit a new edition for review." });
 
         await using var input = file.OpenReadStream();
         var signature = new byte[5];
@@ -76,6 +78,22 @@ public sealed class BookContentController : ControllerBase
             return NotFound(new { error = "The publisher has not uploaded this book yet." });
 
         return PhysicalFile(path, "application/pdf", enableRangeProcessing: true);
+    }
+
+    [HttpHead]
+    [Authorize(Roles = "Reader")]
+    public async Task<IActionResult> CheckAccess(int bookId, CancellationToken cancellationToken)
+    {
+        if (!TryGetUserId(out var userId))
+            return Unauthorized(new { error = "Invalid user token." });
+
+        var now = DateTime.UtcNow;
+        var activeLoan = await _db.Loans.Include(loan => loan.Book).FirstOrDefaultAsync(loan => loan.ReaderId == userId
+            && loan.BookId == bookId && loan.Status == "Active" && loan.ReturnedAt == null
+            && loan.DueAt > now && loan.Book.Status == "Approved", cancellationToken);
+        return activeLoan is not null && activeLoan.Book.HasBorrowableRights
+            ? NoContent()
+            : NotFound(new { error = "This book is no longer available in your library." });
     }
 
     private bool TryGetUserId(out int userId)
