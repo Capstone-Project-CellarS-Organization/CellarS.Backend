@@ -55,23 +55,22 @@ public sealed class BookContentController : ControllerBase
     }
 
     [HttpGet]
-    [Authorize(Roles = "Reader")]
+    [Authorize(Roles = "Reader,Student")]
     public async Task<IActionResult> Read(int bookId, CancellationToken cancellationToken)
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized(new { error = "Invalid user token." });
 
-        var now = DateTime.UtcNow;
-        var activeLoan = await _db.Loans
-            .Include(loan => loan.Book)
-            .FirstOrDefaultAsync(loan => loan.ReaderId == userId
-                && loan.BookId == bookId
-                && loan.Status == "Active"
-                && loan.ReturnedAt == null
-                && loan.DueAt > now
-                && loan.Book.Status == "Approved", cancellationToken);
-        if (activeLoan == null || !activeLoan.Book.HasBorrowableRights)
+        var book = await _db.Books.FirstOrDefaultAsync(item => item.BookId == bookId && item.Status == "Approved", cancellationToken);
+        if (book is null || !book.HasBorrowableRights)
             return NotFound(new { error = "This approved book is not in your library." });
+
+        var canRead = User.IsInRole("Reader")
+            ? await _db.Loans.AnyAsync(loan => loan.ReaderId == userId && loan.BookId == bookId
+                && loan.Status == "Active" && loan.ReturnedAt == null && loan.DueAt > DateTime.UtcNow, cancellationToken)
+            : await _db.ClassBooks.AnyAsync(assignment => assignment.BookId == bookId
+                && assignment.Class.StudentClasses.Any(enrollment => enrollment.StudentId == userId), cancellationToken);
+        if (!canRead) return NotFound(new { error = "This approved book is not in your library or assigned classes." });
 
         var path = BookContentStorage.GetBookPath(_contentDirectory, bookId);
         if (!System.IO.File.Exists(path))
@@ -81,17 +80,20 @@ public sealed class BookContentController : ControllerBase
     }
 
     [HttpHead]
-    [Authorize(Roles = "Reader")]
+    [Authorize(Roles = "Reader,Student")]
     public async Task<IActionResult> CheckAccess(int bookId, CancellationToken cancellationToken)
     {
         if (!TryGetUserId(out var userId))
             return Unauthorized(new { error = "Invalid user token." });
 
-        var now = DateTime.UtcNow;
-        var activeLoan = await _db.Loans.Include(loan => loan.Book).FirstOrDefaultAsync(loan => loan.ReaderId == userId
-            && loan.BookId == bookId && loan.Status == "Active" && loan.ReturnedAt == null
-            && loan.DueAt > now && loan.Book.Status == "Approved", cancellationToken);
-        return activeLoan is not null && activeLoan.Book.HasBorrowableRights
+        var book = await _db.Books.FirstOrDefaultAsync(item => item.BookId == bookId && item.Status == "Approved", cancellationToken);
+        if (book is null || !book.HasBorrowableRights) return NotFound(new { error = "This book is no longer available." });
+        var canRead = User.IsInRole("Reader")
+            ? await _db.Loans.AnyAsync(loan => loan.ReaderId == userId && loan.BookId == bookId
+                && loan.Status == "Active" && loan.ReturnedAt == null && loan.DueAt > DateTime.UtcNow, cancellationToken)
+            : await _db.ClassBooks.AnyAsync(assignment => assignment.BookId == bookId
+                && assignment.Class.StudentClasses.Any(enrollment => enrollment.StudentId == userId), cancellationToken);
+        return canRead
             ? NoContent()
             : NotFound(new { error = "This book is no longer available in your library." });
     }
