@@ -142,7 +142,9 @@ namespace CellarS.Backend.Controllers
                 PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name,
                 RightsType = b.RightsType,
                 LicenseName = b.LicenseName,
-                RightsEvidenceUrl = b.RightsEvidenceUrl
+                RightsEvidenceUrl = b.RightsEvidenceUrl,
+                RightsHolderName = b.RightsHolderName,
+                RightsConfirmedAt = b.RightsConfirmedAt
             });
 
             return Ok(result);
@@ -184,7 +186,9 @@ namespace CellarS.Backend.Controllers
                 PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name,
                 RightsType = b.RightsType,
                 LicenseName = b.LicenseName,
-                RightsEvidenceUrl = b.RightsEvidenceUrl
+                RightsEvidenceUrl = b.RightsEvidenceUrl,
+                RightsHolderName = b.RightsHolderName,
+                RightsConfirmedAt = b.RightsConfirmedAt
             });
 
             return Ok(result);
@@ -208,6 +212,12 @@ namespace CellarS.Backend.Controllers
                 return NotFound("Book not found.");
             }
 
+            if (book.Status != "Pending")
+                return Conflict(new { error = "Only pending submissions can be approved." });
+            if (!request.RightsReviewed || string.IsNullOrWhiteSpace(book.RightsHolderName)
+                || book.RightsConfirmedAt == null)
+                return BadRequest(new { error = "Review the rights evidence and confirm the named rights holder before approval." });
+
             if (!BookRightsPolicy.IsBorrowable(book.RightsType, book.LicenseName, book.RightsEvidenceUrl)
                 || !System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId)))
             {
@@ -225,7 +235,7 @@ namespace CellarS.Backend.Controllers
                 AdminId = admin.UserId,
                 Action = "Approved",
                 CreatedAt = DateTime.UtcNow,
-                Reason = null
+                Reason = request.Note
             });
 
             await _context.SaveChangesAsync();

@@ -15,6 +15,8 @@ public class Book
     public string? RightsType { get; set; }
     public string? LicenseName { get; set; }
     public string? RightsEvidenceUrl { get; set; }
+    public string? RightsHolderName { get; set; }
+    public DateTime? RightsConfirmedAt { get; set; }
 
     public bool HasBorrowableRights => BookRightsPolicy.IsBorrowable(RightsType, LicenseName, RightsEvidenceUrl);
 
