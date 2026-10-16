@@ -10,6 +10,9 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
 using Microsoft.IdentityModel.Tokens;
+using Azure.Core;
+using Azure.Identity;
+using Azure.Storage.Blobs;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -123,6 +126,22 @@ builder.Services.AddSingleton<IAmazonBedrockRuntime>(_ =>
 builder.Services.AddScoped<BedrockAiService>();
 
 builder.Services.AddControllers();
+
+builder.Services.AddSingleton<BlobServiceClient>(services =>
+{
+    var configuration = services.GetRequiredService<IConfiguration>();
+    var environment = services.GetRequiredService<IWebHostEnvironment>();
+    var serviceUri = configuration["Storage:ServiceUri"]
+        ?? throw new InvalidOperationException("Storage:ServiceUri is missing.");
+    TokenCredential credential = environment.IsDevelopment()
+        ? new AzureCliCredential()
+        : new DefaultAzureCredential();
+    var options = new BlobClientOptions();
+    options.Retry.MaxRetries = 2;
+    options.Retry.NetworkTimeout = TimeSpan.FromSeconds(20);
+    return new BlobServiceClient(new Uri(serviceUri), credential, options);
+});
+builder.Services.AddSingleton<IProfilePictureStorage, ProfilePictureStorage>();
 
 var app = builder.Build();
 
