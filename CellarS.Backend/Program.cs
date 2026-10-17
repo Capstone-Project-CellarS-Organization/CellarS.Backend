@@ -163,6 +163,12 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-await DatabaseInitializer.InitializeAsync(app.Services);
+//await DatabaseInitializer.InitializeAsync(app.Services);
+// Temporary local workaround: skip migrations and seed data.
+if (!(app.Environment.IsDevelopment()
+    && app.Configuration.GetValue<bool>("Database:SkipInitialization")))
+{
+    await DatabaseInitializer.InitializeAsync(app.Services);
+}
 
 app.Run();
