@@ -60,6 +60,10 @@ namespace CellarS.Backend.Migrations
                     b.Property<string>("ISBN")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("LicenseName")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("TEXT");
 
@@ -67,6 +71,21 @@ namespace CellarS.Backend.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("RejectedReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("RightsConfirmedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RightsEvidenceUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RightsHolderName")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RightsType")
+                        .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Status")
@@ -384,6 +403,7 @@ namespace CellarS.Backend.Migrations
 
                     b.Property<string>("Token")
                         .IsRequired()
+                        .HasMaxLength(850)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -496,6 +516,18 @@ namespace CellarS.Backend.Migrations
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("EmailVerificationExpiresAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EmailVerificationTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("EmailVerified")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("INTEGER");
