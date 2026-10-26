@@ -91,13 +91,25 @@ namespace CellarS.Backend.Controllers
                 return BadRequest(new { error = "Name, email, and password are required." });
             }
 
+            // Public registration is limited to Reader and Student.
+            // Educator registration is enabled only for local development testing,
+            // and must be explicitly opted into because a Cloudflare Tunnel can
+            // expose a Development server to the public internet.
             var roleName = request.RoleName?.Trim();
-            if (!string.Equals(roleName, "Reader", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(roleName, "Student", StringComparison.OrdinalIgnoreCase))
+            var allowEducatorRegistration = _environment.IsDevelopment()
+                && _config.GetValue<bool>("DevelopmentFeatures:AllowEducatorRegistration");
+
+            var allowedRoles = allowEducatorRegistration
+                ? new[] { "Reader", "Student", "Educator" }
+                : new[] { "Reader", "Student" };
+
+            var matchedRole = allowedRoles.FirstOrDefault(role =>
+                string.Equals(role, roleName, StringComparison.OrdinalIgnoreCase));
+            if (matchedRole == null)
             {
-                return BadRequest(new { error = "Registration is currently available for Reader or Student." });
+                return BadRequest(new { error = "Registration is not available for this role." });
             }
-            roleName = string.Equals(roleName, "Student", StringComparison.OrdinalIgnoreCase) ? "Student" : "Reader";
+            roleName = matchedRole;
 
             var email = request.Email.Trim().ToLowerInvariant();
             var existing = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
@@ -348,7 +360,10 @@ namespace CellarS.Backend.Controllers
         [HttpPost("create-admin")]
         public async Task<IActionResult> CreateAdmin()
         {
-            if (!_environment.IsDevelopment())
+            // Disabled by default. Do not enable this endpoint while the API
+            // is publicly reachable through a tunnel or other public address.
+            if (!_environment.IsDevelopment()
+                || !_config.GetValue<bool>("DevelopmentFeatures:AllowCreateAdmin"))
             {
                 return NotFound();
             }
