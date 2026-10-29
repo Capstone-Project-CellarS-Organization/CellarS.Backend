@@ -15,4 +15,6 @@ public class AuthUserResponse
     public string Email { get; set; } = null!;
     public string Role { get; set; } = null!;
     public bool UseDyslexicFont { get; set; }
+    public string FontPreference { get; set; } = ReaderFonts.System;
+    public string? ProfilePictureUrl { get; set; }
 }

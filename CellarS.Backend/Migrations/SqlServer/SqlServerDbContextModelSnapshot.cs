@@ -552,6 +552,13 @@ namespace CellarS.Backend.Migrations.SqlServer
                         .HasColumnType("bit")
                         .HasDefaultValue(true);
 
+                    b.Property<string>("FontPreference")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .HasDefaultValue("system");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 

@@ -14,6 +14,7 @@ public class User
     public string? EmailVerificationTokenHash { get; set; }
     public DateTime? EmailVerificationExpiresAt { get; set; }
     public bool UseDyslexicFont { get; set; }
+    public string FontPreference { get; set; } = ReaderFonts.System;
     public string? ProfilePictureUrl { get; set; }
 
     public int RoleId { get; set; }

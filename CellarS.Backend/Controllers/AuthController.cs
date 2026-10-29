@@ -72,7 +72,9 @@ namespace CellarS.Backend.Controllers
                     Name = user.Name,
                     Email = user.Email,
                     Role = user.Role.Name,
-                    UseDyslexicFont = user.UseDyslexicFont
+                    UseDyslexicFont = user.UseDyslexicFont,
+                    FontPreference = user.FontPreference,
+                    ProfilePictureUrl = user.ProfilePictureUrl
                 }
             });
         }
@@ -121,7 +123,7 @@ namespace CellarS.Backend.Controllers
                 CreatedAt = DateTime.UtcNow,
                 IsActive = true,
                 EmailVerified = false,
-                ProfilePictureUrl = request.ProfilePictureUrl
+                ProfilePictureUrl = null
             };
 
             user.PasswordHash = _passwordHasher.HashPassword(user, request.Password);
@@ -230,7 +232,9 @@ namespace CellarS.Backend.Controllers
                     Name = user.Name,
                     Email = user.Email,
                     Role = user.Role.Name,
-                    UseDyslexicFont = user.UseDyslexicFont
+                    UseDyslexicFont = user.UseDyslexicFont,
+                    FontPreference = user.FontPreference,
+                    ProfilePictureUrl = user.ProfilePictureUrl
                 }
             };
         }

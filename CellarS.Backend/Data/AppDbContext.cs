@@ -38,6 +38,12 @@ public class AppDbContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
 
+        modelBuilder.Entity<User>()
+            .Property(user => user.FontPreference)
+            .HasMaxLength(32)
+            .HasDefaultValue(ReaderFonts.System)
+            .IsRequired();
+
         modelBuilder.Entity<User>().Property(user => user.EmailVerified).HasDefaultValue(true);
         modelBuilder.Entity<User>().Property(user => user.EmailVerificationTokenHash).HasMaxLength(64);
         modelBuilder.Entity<Book>().Property(book => book.RightsType).HasMaxLength(32);

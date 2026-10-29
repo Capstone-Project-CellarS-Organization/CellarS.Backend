@@ -22,7 +22,9 @@ public class ReaderPreferencesController(AppDbContext context) : ControllerBase
         if (reader is null)
             return Unauthorized();
 
-        return new ReaderPreferencesResponse(reader.UseDyslexicFont);
+        return new ReaderPreferencesResponse(
+            reader.UseDyslexicFont,
+            reader.FontPreference);
     }
 
     [HttpPut]
@@ -35,11 +37,18 @@ public class ReaderPreferencesController(AppDbContext context) : ControllerBase
         if (reader is null)
             return Unauthorized();
 
-        reader.UseDyslexicFont = request.UseDyslexicFont!.Value;
+        reader.FontPreference = request.FontPreference
+            ?? (request.UseDyslexicFont == true
+                ? ReaderFonts.OpenDyslexic
+                : ReaderFonts.System);
 
-        await context.SaveChangesAsync(cancellationToken);
+        reader.UseDyslexicFont =
+            reader.FontPreference == ReaderFonts.OpenDyslexic;
+                await context.SaveChangesAsync(cancellationToken);
 
-        return new ReaderPreferencesResponse(reader.UseDyslexicFont);
+        return new ReaderPreferencesResponse(
+            reader.UseDyslexicFont,
+            reader.FontPreference);
     }
 
     private async Task<User?> CurrentReader(
