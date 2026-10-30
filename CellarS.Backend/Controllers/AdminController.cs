@@ -19,17 +19,16 @@ namespace CellarS.Backend.Controllers
     {
         private readonly AppDbContext _context;
         private readonly IPasswordHasher<User> _passwordHasher;
-        private readonly string _contentDirectory;
+        private readonly BookContentStorage _storage;
 
         public AdminController(
             AppDbContext context,
             IPasswordHasher<User> passwordHasher,
-            IConfiguration configuration,
-            IWebHostEnvironment environment)
+            BookContentStorage storage)
         {
             _context = context;
             _passwordHasher = passwordHasher;
-            _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
+            _storage = storage;
         }
 
         private int GetCurrentUserId()
@@ -218,10 +217,18 @@ namespace CellarS.Backend.Controllers
                 || book.RightsConfirmedAt == null)
                 return BadRequest(new { error = "Review the rights evidence and confirm the named rights holder before approval." });
 
-            if (!BookRightsPolicy.IsBorrowable(book.RightsType, book.LicenseName, book.RightsEvidenceUrl)
-                || !System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId)))
+            if (!BookRightsPolicy.IsBorrowable(
+                    book.RightsType,
+                    book.LicenseName,
+                    book.RightsEvidenceUrl)
+                || !await _storage.ExistsAsync(
+                    book.BookId,
+                    HttpContext.RequestAborted))
             {
-                return BadRequest(new { error = "The book needs valid rights evidence and an uploaded reader-ready PDF before approval." });
+                return BadRequest(new
+                {
+                    error = "The book needs valid rights evidence and an uploaded reader-ready PDF before approval."
+                });
             }
 
             book.Status = "Approved";

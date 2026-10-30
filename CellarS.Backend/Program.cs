@@ -141,7 +141,10 @@ builder.Services.AddSingleton<BlobServiceClient>(services =>
     options.Retry.NetworkTimeout = TimeSpan.FromSeconds(20);
     return new BlobServiceClient(new Uri(serviceUri), credential, options);
 });
+// Profile Picture Storage
 builder.Services.AddSingleton<IProfilePictureStorage, ProfilePictureStorage>();
+// Book Content Storage
+builder.Services.AddSingleton<BookContentStorage>();
 
 var app = builder.Build();
 

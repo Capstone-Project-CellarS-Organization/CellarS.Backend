@@ -5,6 +5,7 @@ using CellarS.Backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Azure;
 
 namespace CellarS.Backend.Controllers;
 
@@ -13,13 +14,19 @@ namespace CellarS.Backend.Controllers;
 public sealed class BookContentController : ControllerBase
 {
     private const long MaximumPdfSize = 50 * 1024 * 1024;
-    private readonly AppDbContext _db;
-    private readonly string _contentDirectory;
 
-    public BookContentController(AppDbContext db, IConfiguration configuration, IWebHostEnvironment environment)
+    private readonly AppDbContext _db;
+    private readonly BookContentStorage _storage;
+    private readonly ILogger<BookContentController> _logger;
+
+    public BookContentController(
+        AppDbContext db,
+        BookContentStorage storage,
+        ILogger<BookContentController> logger)
     {
         _db = db;
-        _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
+        _storage = storage;
+        _logger = logger;
     }
 
     [HttpPost]
@@ -42,16 +49,32 @@ public sealed class BookContentController : ControllerBase
 
         await using var input = file.OpenReadStream();
         var signature = new byte[5];
-        var signatureLength = await input.ReadAsync(signature, cancellationToken);
+        var signatureLength = await input.ReadAtLeastAsync(
+            signature,
+            signature.Length,
+            throwOnEndOfStream: false,
+            cancellationToken: cancellationToken);
         if (signatureLength != signature.Length || !signature.AsSpan().SequenceEqual("%PDF-"u8))
             return BadRequest(new { error = "The selected file is not a valid PDF." });
         input.Position = 0;
 
-        Directory.CreateDirectory(_contentDirectory);
-        var destination = BookContentStorage.GetBookPath(_contentDirectory, bookId);
-        await using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-        await input.CopyToAsync(output, cancellationToken);
-        return NoContent();
+        try
+        {
+            await _storage.UploadAsync(bookId, input, cancellationToken);
+            return NoContent();
+        }
+        catch (RequestFailedException exception)
+        {
+            _logger.LogError(
+                exception,
+                "Azure PDF upload failed for book {BookId}.",
+                bookId);
+
+            return StatusCode(503, new
+            {
+                error = "Book storage is unavailable. Please retry the PDF upload."
+            });
+        }
     }
 
     [HttpGet]
@@ -72,11 +95,39 @@ public sealed class BookContentController : ControllerBase
                 && assignment.Class.StudentClasses.Any(enrollment => enrollment.StudentId == userId), cancellationToken);
         if (!canRead) return NotFound(new { error = "This approved book is not in your library or assigned classes." });
 
-        var path = BookContentStorage.GetBookPath(_contentDirectory, bookId);
-        if (!System.IO.File.Exists(path))
-            return NotFound(new { error = "The publisher has not uploaded this book yet." });
+        try
+        {
+            var stream = await _storage.OpenReadAsync(
+                bookId,
+                cancellationToken);
 
-        return PhysicalFile(path, "application/pdf", enableRangeProcessing: true);
+            Response.Headers.CacheControl = "private, no-store";
+
+            return File(
+                stream,
+                "application/pdf",
+                enableRangeProcessing: true);
+        }
+        catch (RequestFailedException exception)
+            when (exception.ErrorCode == "BlobNotFound")
+        {
+            return NotFound(new
+            {
+                error = "The publisher has not uploaded this book yet."
+            });
+        }
+        catch (RequestFailedException exception)
+        {
+            _logger.LogError(
+                exception,
+                "Azure PDF read failed for book {BookId}.",
+                bookId);
+
+            return StatusCode(503, new
+            {
+                error = "Book storage is unavailable. Please try again."
+            });
+        }
     }
 
     [HttpHead]
@@ -93,9 +144,14 @@ public sealed class BookContentController : ControllerBase
                 && loan.Status == "Active" && loan.ReturnedAt == null && loan.DueAt > DateTime.UtcNow, cancellationToken)
             : await _db.ClassBooks.AnyAsync(assignment => assignment.BookId == bookId
                 && assignment.Class.StudentClasses.Any(enrollment => enrollment.StudentId == userId), cancellationToken);
+                
         return canRead
-            ? NoContent()
-            : NotFound(new { error = "This book is no longer available in your library." });
+            && await _storage.ExistsAsync(bookId, cancellationToken)
+                ? NoContent()
+                : NotFound(new
+                {
+                    error = "This book is no longer available in your library."
+                });
     }
 
     private bool TryGetUserId(out int userId)

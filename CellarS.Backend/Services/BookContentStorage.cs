@@ -1,17 +1,57 @@
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+
 namespace CellarS.Backend.Services;
 
-public static class BookContentStorage
+public sealed class BookContentStorage
 {
-    public static string GetDirectory(IConfiguration configuration, IWebHostEnvironment environment)
+    private readonly BlobContainerClient _container;
+
+    public BookContentStorage(
+        BlobServiceClient client,
+        IConfiguration configuration)
     {
-        var configuredPath = configuration["BookContent:StoragePath"];
-        var homeDirectory = Environment.GetEnvironmentVariable("HOME");
-        var defaultPath = environment.IsDevelopment() || string.IsNullOrWhiteSpace(homeDirectory)
-            ? Path.Combine(environment.ContentRootPath, "App_Data", "book-content")
-            : Path.Combine(homeDirectory, "data", "book-content");
-        return Path.GetFullPath(configuredPath ?? defaultPath);
+        var containerName =
+            configuration["Storage:BooksContainer"] ?? "book-content";
+
+        _container = client.GetBlobContainerClient(containerName);
     }
 
-    public static string GetBookPath(string contentDirectory, int bookId) =>
-        Path.Combine(contentDirectory, $"{bookId}.pdf");
+    private BlobClient Blob(int bookId) =>
+        _container.GetBlobClient($"{bookId}.pdf");
+
+    public async Task UploadAsync(
+        int bookId,
+        Stream pdf,
+        CancellationToken cancellationToken)
+    {
+        await Blob(bookId).UploadAsync(
+            pdf,
+            new BlobUploadOptions
+            {
+                HttpHeaders = new BlobHttpHeaders
+                {
+                    ContentType = "application/pdf",
+                    CacheControl = "private, no-store"
+                }
+            },
+            cancellationToken);
+    }
+
+    public async Task<bool> ExistsAsync(
+        int bookId,
+        CancellationToken cancellationToken)
+    {
+        var response = await Blob(bookId)
+            .ExistsAsync(cancellationToken);
+
+        return response.Value;
+    }
+
+    public Task<Stream> OpenReadAsync(
+        int bookId,
+        CancellationToken cancellationToken) =>
+        Blob(bookId).OpenReadAsync(
+            new BlobOpenReadOptions(allowModifications: false),
+            cancellationToken);
 }

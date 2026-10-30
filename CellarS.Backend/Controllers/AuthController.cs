@@ -93,13 +93,21 @@ namespace CellarS.Backend.Controllers
                 return BadRequest(new { error = "Name, email, and password are required." });
             }
 
-            var roleName = request.RoleName?.Trim();
-            if (!string.Equals(roleName, "Reader", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(roleName, "Student", StringComparison.OrdinalIgnoreCase))
+            var roleName = request.RoleName?.Trim().ToLowerInvariant() switch
             {
-                return BadRequest(new { error = "Registration is currently available for Reader or Student." });
+                "reader" => "Reader",
+                "student" => "Student",
+                "publisher" => "Publisher",
+                _ => null
+            };
+
+            if (roleName is null)
+            {
+                return BadRequest(new
+                {
+                    error = "Registration is available for Reader, Student, or Publisher."
+                });
             }
-            roleName = string.Equals(roleName, "Student", StringComparison.OrdinalIgnoreCase) ? "Student" : "Reader";
 
             var email = request.Email.Trim().ToLowerInvariant();
             var existing = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);

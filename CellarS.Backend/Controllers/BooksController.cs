@@ -16,12 +16,14 @@ namespace CellarS.Backend.Controllers
     public class BooksController : ControllerBase
     {
         private readonly AppDbContext _context;
-        private readonly string _contentDirectory;
+        private readonly BookContentStorage _storage;
 
-        public BooksController(AppDbContext context, IConfiguration configuration, IWebHostEnvironment environment)
+        public BooksController(
+            AppDbContext context,
+            BookContentStorage storage)
         {
             _context = context;
-            _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
+            _storage = storage;
         }
 
         // Helper to get current UserId from JWT
@@ -177,9 +179,14 @@ namespace CellarS.Backend.Controllers
                 return BadRequest(new { error = "This book cannot be approved until its public-domain or open-license evidence is complete." });
             }
 
-            if (!System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId)))
+            if (!await _storage.ExistsAsync(
+                    book.BookId,
+                    HttpContext.RequestAborted))
             {
-                return BadRequest(new { error = "Upload the reader-ready PDF before approving this book." });
+                return BadRequest(new
+                {
+                    error = "Upload the reader-ready PDF before approving this book."
+                });
             }
 
             book.Status = "Approved";
@@ -289,8 +296,11 @@ namespace CellarS.Backend.Controllers
                 .ThenInclude(p => p.User)
                 .FirstOrDefaultAsync(b => b.BookId == id && b.Status == "Approved");
 
-            if (book == null || !book.HasBorrowableRights
-                || !System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId)))
+            if (book == null
+                || !book.HasBorrowableRights
+                || !await _storage.ExistsAsync(
+                    book.BookId,
+                    HttpContext.RequestAborted))
             {
                 return NotFound("Book not found or not approved.");
             }
@@ -326,8 +336,20 @@ namespace CellarS.Backend.Controllers
                 .Where(b => b.Status == "Approved")
                 .ToListAsync();
 
-            books = books.Where(book => book.HasBorrowableRights
-                && System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId))).ToList();
+            var availableBooks = new List<Book>();
+
+            foreach (var book in books)
+            {
+                if (book.HasBorrowableRights
+                    && await _storage.ExistsAsync(
+                        book.BookId,
+                        HttpContext.RequestAborted))
+                {
+                    availableBooks.Add(book);
+                }
+            }
+
+            books = availableBooks;
 
             var response = books.Select(book => new BookResponse
             {

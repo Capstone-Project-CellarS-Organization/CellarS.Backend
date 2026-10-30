@@ -13,9 +13,10 @@ namespace CellarS.Backend.Controllers;
 [ApiController]
 [Route("api/classes")]
 [Authorize]
-public sealed class ClassesController(AppDbContext db, IConfiguration configuration, IWebHostEnvironment environment) : ControllerBase
+public sealed class ClassesController(
+    AppDbContext db,
+    BookContentStorage storage) : ControllerBase
 {
-    private readonly string _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
 
     [HttpGet("educator")]
     [Authorize(Roles = "Educator")]
@@ -83,8 +84,15 @@ public sealed class ClassesController(AppDbContext db, IConfiguration configurat
         if (!await db.Classes.AnyAsync(x => x.ClassId == classId && x.EducatorId == educatorId, cancellationToken))
             return NotFound(new { error = "Class not found." });
         var book = await db.Books.FirstOrDefaultAsync(x => x.BookId == bookId && x.Status == "Approved", cancellationToken);
-        if (book is null || !book.HasBorrowableRights || !System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, bookId)))
-            return BadRequest(new { error = "Only approved books with documented sharing rights and an uploaded PDF can be assigned." });
+        if (book is null
+            || !book.HasBorrowableRights
+            || !await storage.ExistsAsync(bookId, cancellationToken))
+        {
+            return BadRequest(new
+            {
+                error = "Only approved books with documented sharing rights and an uploaded PDF can be assigned."
+            });
+        }
         var assignment = await db.ClassBooks.FirstOrDefaultAsync(x => x.ClassId == classId && x.BookId == bookId, cancellationToken);
         if (assignment is null)
             db.ClassBooks.Add(new ClassBook { ClassId = classId, BookId = bookId, AssignedById = educatorId, AssignedAt = DateTime.UtcNow, IsRequired = request.IsRequired });

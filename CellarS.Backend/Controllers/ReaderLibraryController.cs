@@ -16,12 +16,14 @@ namespace CellarS.Backend.Controllers;
 public sealed class ReaderLibraryController : ControllerBase
 {
     private readonly AppDbContext _context;
-    private readonly string _contentDirectory;
+    private readonly BookContentStorage _storage;
 
-    public ReaderLibraryController(AppDbContext context, IConfiguration configuration, IWebHostEnvironment environment)
+    public ReaderLibraryController(
+        AppDbContext context,
+        BookContentStorage storage)
     {
         _context = context;
-        _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
+        _storage = storage;
     }
 
     [HttpGet]
@@ -61,9 +63,23 @@ public sealed class ReaderLibraryController : ControllerBase
             })
             .ToListAsync();
 
-        return Ok(loans.Where(book => BookRightsPolicy.IsBorrowable(
-                book.RightsType, book.LicenseName, book.RightsEvidenceUrl)
-            && System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId))));
+        var availableBooks = new List<BookResponse>();
+
+        foreach (var book in loans)
+        {
+            if (BookRightsPolicy.IsBorrowable(
+                    book.RightsType,
+                    book.LicenseName,
+                    book.RightsEvidenceUrl)
+                && await _storage.ExistsAsync(
+                    book.BookId,
+                    HttpContext.RequestAborted))
+            {
+                availableBooks.Add(book);
+            }
+        }
+
+        return Ok(availableBooks);
     }
 
     [HttpPost("{bookId:int}")]
@@ -87,9 +103,14 @@ public sealed class ReaderLibraryController : ControllerBase
             return NotFound(new { error = "This book is not approved for borrowing or its rights are not documented." });
         }
 
-        if (!System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, bookId)))
+        if (!await _storage.ExistsAsync(
+                bookId,
+                HttpContext.RequestAborted))
         {
-            return Conflict(new { error = "The publisher has not uploaded the reader-ready PDF yet." });
+            return Conflict(new
+            {
+                error = "The publisher has not uploaded the reader-ready PDF yet."
+            });
         }
 
         var now = DateTime.UtcNow;
