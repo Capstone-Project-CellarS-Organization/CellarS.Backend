@@ -40,7 +40,7 @@ namespace CellarS.Backend.Controllers
         }
         
         [HttpPost]
-        [Authorize(Roles = "Publisher")]
+        [Authorize(Roles = "Reader,Publisher")]
         public async Task<ActionResult<BookResponse>> CreateBook([FromBody] CreateBookRequest request)
         {
             if (!request.RightsConfirmed
@@ -53,9 +53,7 @@ namespace CellarS.Backend.Controllers
             var userId = GetCurrentUserId();
 
             // Verify that the user is actually a publisher
-            var publisher = await _context.Publishers
-                .Include(p => p.User)
-                .FirstOrDefaultAsync(p => p.UserId == userId);
+            var publisher = await GetOrCreatePublisherProfileAsync(userId);
 
             if (publisher == null)
             {
@@ -108,7 +106,7 @@ namespace CellarS.Backend.Controllers
         }
 
         [HttpPut("{id:int}/rights")]
-        [Authorize(Roles = "Publisher")]
+        [Authorize(Roles = "Reader,Publisher")]
         public async Task<IActionResult> UpdateBookRights(int id, [FromBody] UpdateBookRightsRequest request)
         {
             if (!request.RightsConfirmed
@@ -248,7 +246,7 @@ namespace CellarS.Backend.Controllers
 
         // Publisher get uloaded books
         [HttpGet("/api/publisher/books")]
-        [Authorize(Roles = "Publisher")]
+        [Authorize(Roles = "Reader,Publisher")]
         public async Task<ActionResult<IEnumerable<BookResponse>>> GetPublisherBooks()
         {
             var userId = GetCurrentUserId();
@@ -256,10 +254,7 @@ namespace CellarS.Backend.Controllers
             var publisher = await _context.Publishers
                 .Include(p => p.User)
                 .FirstOrDefaultAsync(p => p.UserId == userId);
-            if (publisher == null)
-            {
-                return Forbid("You are not registered as a publisher.");
-            }
+            if (publisher == null) return Ok(Array.Empty<BookResponse>());
 
             var books = await _context.Books
                 .Include(b => b.Publisher)
@@ -284,6 +279,38 @@ namespace CellarS.Backend.Controllers
             });
 
             return Ok(result);
+        }
+
+        private async Task<Publisher?> GetOrCreatePublisherProfileAsync(int userId)
+        {
+            var publisher = await _context.Publishers
+                .Include(profile => profile.User)
+                .FirstOrDefaultAsync(profile => profile.UserId == userId);
+            if (publisher != null) return publisher;
+
+            var user = await _context.Users
+                .Include(account => account.Role)
+                .FirstOrDefaultAsync(account => account.UserId == userId && account.IsActive);
+            if (user == null || (user.Role.Name != "Reader" && user.Role.Name != "Publisher"))
+                return null;
+
+            publisher = new Publisher { UserId = userId, User = user };
+            _context.Publishers.Add(publisher);
+            try
+            {
+                await _context.SaveChangesAsync();
+                return publisher;
+            }
+            catch (DbUpdateException)
+            {
+                // Another request may have provisioned the profile at the same time.
+                _context.Entry(publisher).State = EntityState.Detached;
+                var concurrentlyCreated = await _context.Publishers
+                    .Include(profile => profile.User)
+                    .FirstOrDefaultAsync(profile => profile.UserId == userId);
+                if (concurrentlyCreated != null) return concurrentlyCreated;
+                throw;
+            }
         }
         
         // Get a single book if approved

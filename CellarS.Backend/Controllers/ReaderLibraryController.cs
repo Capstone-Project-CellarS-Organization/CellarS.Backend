@@ -83,7 +83,7 @@ public sealed class ReaderLibraryController : ControllerBase
     }
 
     [HttpPost("{bookId:int}")]
-    public async Task<IActionResult> BorrowBook(int bookId)
+    public async Task<IActionResult> BorrowBook(int bookId, [FromQuery] DateTimeOffset? dueAt = null)
     {
         if (!TryGetUserId(out var userId))
         {
@@ -103,6 +103,17 @@ public sealed class ReaderLibraryController : ControllerBase
             return NotFound(new { error = "This book is not approved for borrowing or its rights are not documented." });
         }
 
+        var now = DateTime.UtcNow;
+        var defaultLoanDays = Math.Clamp(reader.DefaultLoanDays, 1, 90);
+        var requestedDueAt = dueAt?.UtcDateTime ?? now.AddDays(defaultLoanDays);
+        if (requestedDueAt <= now || requestedDueAt > now.AddDays(90))
+        {
+            return BadRequest(new
+            {
+                error = "Choose a return time after now and no more than 90 days from borrowing."
+            });
+        }
+
         if (!await _storage.ExistsAsync(
                 bookId,
                 HttpContext.RequestAborted))
@@ -113,7 +124,6 @@ public sealed class ReaderLibraryController : ControllerBase
             });
         }
 
-        var now = DateTime.UtcNow;
         var previousLoans = await _context.Loans
             .Where(loan => loan.ReaderId == userId && loan.BookId == bookId
                 && loan.Status == "Active" && loan.ReturnedAt == null)
@@ -137,14 +147,13 @@ public sealed class ReaderLibraryController : ControllerBase
             return Conflict(new { error = $"You have reached your limit of {loanLimit} active loans." });
         }
 
-        var loanDays = Math.Clamp(reader.DefaultLoanDays, 1, 90);
-        var dueAt = now.AddDays(loanDays);
+        var loanDays = Math.Max(1, (int)Math.Ceiling((requestedDueAt - now).TotalDays));
         _context.Loans.Add(new Loan
         {
             ReaderId = userId,
             BookId = bookId,
             BorrowedAt = now,
-            DueAt = dueAt,
+            DueAt = requestedDueAt,
             Status = "Active"
         });
 
@@ -167,7 +176,7 @@ public sealed class ReaderLibraryController : ControllerBase
         }
 
         await _context.SaveChangesAsync();
-        return Ok(new { message = "Book borrowed.", borrowedAt = now, dueAt, loanDays });
+        return Ok(new { message = "Book borrowed.", borrowedAt = now, dueAt = requestedDueAt, loanDays });
     }
 
     [HttpDelete("{bookId:int}")]
