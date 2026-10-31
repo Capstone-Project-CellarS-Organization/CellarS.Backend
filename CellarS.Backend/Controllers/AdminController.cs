@@ -88,37 +88,121 @@ namespace CellarS.Backend.Controllers
 
         // DELETE: api/admin/users/{id}/
         [HttpDelete("users/{id:int}")]
-        public async Task<IActionResult> DeleteUser(int id)
+        public async Task<IActionResult> DeleteUser(
+            int id,
+            CancellationToken cancellationToken)
         {
+            if (id == GetCurrentUserId())
+            {
+                return BadRequest(new
+                {
+                    error = "You cannot delete your own account."
+                });
+            }
+
             var user = await _context.Users
                 .Include(u => u.ReaderProfile)
                 .Include(u => u.PublisherProfile)
                 .Include(u => u.EducatorProfile)
                 .Include(u => u.StudentProfile)
                 .Include(u => u.AdminProfile)
-                .FirstOrDefaultAsync(u => u.UserId == id);
-            
-            if (user == null)
+                .FirstOrDefaultAsync(
+                    u => u.UserId == id,
+                    cancellationToken);
+
+            if (user is null)
             {
-                return NotFound("User not found.");
+                return NotFound(new { error = "User not found." });
             }
 
-            var currentUserId = GetCurrentUserId();
-            if (user.UserId == currentUserId)
+            // Preserve records used by other people.
+            var hasSharedRecords =
+                await _context.Books.AnyAsync(
+                    b => b.PublisherId == id || b.ApprovedById == id,
+                    cancellationToken)
+                || await _context.Classes.AnyAsync(
+                    c => c.EducatorId == id,
+                    cancellationToken)
+                || await _context.ClassBooks.AnyAsync(
+                    cb => cb.AssignedById == id,
+                    cancellationToken)
+                || await _context.BookApprovalHistories.AnyAsync(
+                    h => h.AdminId == id,
+                    cancellationToken);
+
+            if (hasSharedRecords)
             {
-                return BadRequest("You cannot delete your own account.");
+                return Conflict(new
+                {
+                    error = "This account is linked to books, classes, or approval history. Deactivate it instead, or resolve those links before deleting it."
+                });
             }
 
-            if (user.ReaderProfile != null) _context.Readers.Remove(user.ReaderProfile);
-            if (user.PublisherProfile != null) _context.Publishers.Remove(user.PublisherProfile);
-            if (user.EducatorProfile != null) _context.Educators.Remove(user.EducatorProfile);
-            if (user.StudentProfile != null) _context.Students.Remove(user.StudentProfile);
-            if (user.AdminProfile != null) _context.Admins.Remove(user.AdminProfile);
+            // Remove only this user's personal records.
+            _context.ReaderLibraries.RemoveRange(
+                await _context.ReaderLibraries
+                    .Where(x => x.ReaderId == id)
+                    .ToListAsync(cancellationToken));
+
+            _context.Loans.RemoveRange(
+                await _context.Loans
+                    .Where(x => x.ReaderId == id)
+                    .ToListAsync(cancellationToken));
+
+            _context.DownloadEvents.RemoveRange(
+                await _context.DownloadEvents
+                    .Where(x => x.ReaderId == id)
+                    .ToListAsync(cancellationToken));
+
+            _context.ReadingProgressEntries.RemoveRange(
+                await _context.ReadingProgressEntries
+                    .Where(x => x.UserId == id)
+                    .ToListAsync(cancellationToken));
+
+            _context.Recommendations.RemoveRange(
+                await _context.Recommendations
+                    .Where(x => x.UserId == id)
+                    .ToListAsync(cancellationToken));
+
+            _context.StudentClasses.RemoveRange(
+                await _context.StudentClasses
+                    .Where(x => x.StudentId == id)
+                    .ToListAsync(cancellationToken));
+
+            if (user.ReaderProfile is not null)
+                _context.Readers.Remove(user.ReaderProfile);
+
+            if (user.PublisherProfile is not null)
+                _context.Publishers.Remove(user.PublisherProfile);
+
+            if (user.EducatorProfile is not null)
+                _context.Educators.Remove(user.EducatorProfile);
+
+            if (user.StudentProfile is not null)
+                _context.Students.Remove(user.StudentProfile);
+
+            if (user.AdminProfile is not null)
+                _context.Admins.Remove(user.AdminProfile);
 
             _context.Users.Remove(user);
-            await _context.SaveChangesAsync();
 
-            return Ok(new { Message = "User deleted successfully." });
+            try
+            {
+                // One save keeps these database deletions together.
+                await _context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception)
+                when (exception.InnerException
+                        is Microsoft.Data.SqlClient.SqlException sql
+                    && sql.Number == 547)
+            {
+                return Conflict(new
+                {
+                    error = "Related records prevented deletion. Refresh the list and resolve those records, or deactivate the account."
+                });
+            }
+
+            return Ok(new { message = "User deleted successfully." });
         }
 
         // Book Management
