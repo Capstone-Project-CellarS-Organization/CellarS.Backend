@@ -4,6 +4,7 @@ using CellarS.Backend.Data;
 using CellarS.Backend.Models;
 using CellarS.Backend.Models.DTO;
 using CellarS.Backend.Services;
+using Azure.Storage.Blobs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -18,10 +19,17 @@ namespace CellarS.Backend.Controllers
         private readonly AppDbContext _context;
         private readonly string _contentDirectory;
 
-        public BooksController(AppDbContext context, IConfiguration configuration, IWebHostEnvironment environment)
+        private readonly BlobServiceClient _blobServiceClient;
+
+        public BooksController(
+            AppDbContext context,
+            IConfiguration configuration,
+            IWebHostEnvironment environment,
+            BlobServiceClient blobServiceClient)
         {
             _context = context;
             _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
+            _blobServiceClient = blobServiceClient;
         }
 
         // Helper to get current UserId from JWT
@@ -36,7 +44,7 @@ namespace CellarS.Backend.Controllers
 
             return int.Parse(sub);
         }
-        
+
         [HttpPost]
         [Authorize(Roles = "Publisher")]
         public async Task<ActionResult<BookResponse>> CreateBook([FromBody] CreateBookRequest request)
@@ -278,7 +286,7 @@ namespace CellarS.Backend.Controllers
 
             return Ok(result);
         }
-        
+
         // Get a single book if approved
         [HttpGet("{id:int}")]
         [AllowAnonymous]
@@ -316,6 +324,7 @@ namespace CellarS.Backend.Controllers
         }
 
         // List books that are approved
+
         [HttpGet]
         [AllowAnonymous]
         public async Task<ActionResult<IEnumerable<BookResponse>>> GetApprovedBooks()
@@ -326,10 +335,27 @@ namespace CellarS.Backend.Controllers
                 .Where(b => b.Status == "Approved")
                 .ToListAsync();
 
-            books = books.Where(book => book.HasBorrowableRights
-                && System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, book.BookId))).ToList();
+            var container = _blobServiceClient
+                .GetBlobContainerClient("book-content");
 
-            var response = books.Select(book => new BookResponse
+            var availableBooks = new List<Book>();
+
+            foreach (var book in books)
+            {
+                if (!book.HasBorrowableRights)
+                    continue;
+
+                var blob = container.GetBlobClient($"{book.BookId}.pdf");
+
+                var exists = await blob.ExistsAsync();
+
+                if (exists.Value)
+                {
+                    availableBooks.Add(book);
+                }
+            }
+
+            var response = availableBooks.Select(book => new BookResponse
             {
                 BookId = book.BookId,
                 Title = book.Title,
@@ -343,10 +369,12 @@ namespace CellarS.Backend.Controllers
                 LicenseName = book.LicenseName,
                 RightsEvidenceUrl = book.RightsEvidenceUrl,
                 Status = book.Status,
-                PublisherName = book.Publisher.CompanyName ?? book.Publisher.User.Name
+                PublisherName = book.Publisher.CompanyName
+                    ?? book.Publisher.User.Name
             });
 
             return Ok(response);
         }
+
     }
 }

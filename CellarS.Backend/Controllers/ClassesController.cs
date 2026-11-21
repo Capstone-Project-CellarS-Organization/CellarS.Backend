@@ -7,15 +7,16 @@ using CellarS.Backend.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Azure.Storage.Blobs;
 
 namespace CellarS.Backend.Controllers;
 
 [ApiController]
 [Route("api/classes")]
 [Authorize]
-public sealed class ClassesController(AppDbContext db, IConfiguration configuration, IWebHostEnvironment environment) : ControllerBase
+public sealed class ClassesController(AppDbContext db, BlobServiceClient blobServiceClient) : ControllerBase
 {
-    private readonly string _contentDirectory = BookContentStorage.GetDirectory(configuration, environment);
+    private readonly BlobContainerClient _container = blobServiceClient.GetBlobContainerClient("book-content");
 
     [HttpGet("educator")]
     [Authorize(Roles = "Educator")]
@@ -87,7 +88,7 @@ public sealed class ClassesController(AppDbContext db, IConfiguration configurat
 
         return Ok(students);
     }
-    
+
     [HttpPost("{classId:int}/students")]
     [Authorize(Roles = "Educator")]
     public async Task<IActionResult> AddStudent(int classId, [FromBody] AddStudentRequest request, CancellationToken cancellationToken)
@@ -107,28 +108,94 @@ public sealed class ClassesController(AppDbContext db, IConfiguration configurat
         return Ok(new { message = "Student added to class." });
     }
 
+
     [HttpPost("{classId:int}/books/{bookId:int}")]
     [Authorize(Roles = "Educator")]
-    public async Task<IActionResult> AssignBook(int classId, int bookId, [FromBody] AssignBookRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> AssignBook(
+        int classId,
+        int bookId,
+        [FromBody] AssignBookRequest request,
+        CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var educatorId)) return Unauthorized();
-        if (!await db.Classes.AnyAsync(x => x.ClassId == classId && x.EducatorId == educatorId, cancellationToken))
-            return NotFound(new { error = "Class not found." });
-        var book = await db.Books.FirstOrDefaultAsync(x => x.BookId == bookId && x.Status == "Approved", cancellationToken);
-        if (book is null || !book.HasBorrowableRights || !System.IO.File.Exists(BookContentStorage.GetBookPath(_contentDirectory, bookId)))
-            return BadRequest(new { error = "Only approved books with documented sharing rights and an uploaded PDF can be assigned." });
-        var assignment = await db.ClassBooks.FirstOrDefaultAsync(x => x.ClassId == classId && x.BookId == bookId, cancellationToken);
+        if (!TryGetUserId(out var educatorId))
+            return Unauthorized();
+
+        // Make sure the educator owns this class.
+        var classExists = await db.Classes.AnyAsync(
+            x => x.ClassId == classId &&
+                 x.EducatorId == educatorId,
+            cancellationToken);
+
+        if (!classExists)
+        {
+            return NotFound(new
+            {
+                error = "Class not found."
+            });
+        }
+
+        // Check book approval and documented sharing rights.
+        var book = await db.Books.FirstOrDefaultAsync(
+            x => x.BookId == bookId &&
+                 x.Status == "Approved",
+            cancellationToken);
+
+        if (book is null || !book.HasBorrowableRights)
+        {
+            return BadRequest(new
+            {
+                error = "Only approved books with documented sharing rights can be assigned."
+            });
+        }
+
+        // Check whether the PDF exists in Azure Blob Storage.
+        var blob = _container.GetBlobClient($"{bookId}.pdf");
+
+        var exists = await blob.ExistsAsync(cancellationToken);
+
+        if (!exists.Value)
+        {
+            return BadRequest(new
+            {
+                error = "The PDF file is not available in Azure Blob Storage."
+            });
+        }
+
+        // Create or update the class-book assignment.
+        var assignment = await db.ClassBooks.FirstOrDefaultAsync(
+            x => x.ClassId == classId &&
+                 x.BookId == bookId,
+            cancellationToken);
+
         if (assignment is null)
-            db.ClassBooks.Add(new ClassBook { ClassId = classId, BookId = bookId, AssignedById = educatorId, AssignedAt = DateTime.UtcNow, IsRequired = request.IsRequired });
+        {
+            db.ClassBooks.Add(new ClassBook
+            {
+                ClassId = classId,
+                BookId = bookId,
+                AssignedById = educatorId,
+                AssignedAt = DateTime.UtcNow,
+                IsRequired = request.IsRequired
+            });
+        }
         else
         {
             assignment.IsRequired = request.IsRequired;
             assignment.AssignedById = educatorId;
             assignment.AssignedAt = DateTime.UtcNow;
         }
+
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(new { message = "Book assigned." });
+
+        return Ok(new
+        {
+            message = "Book assigned successfully.",
+            classId,
+            bookId,
+            isRequired = request.IsRequired
+        });
     }
+
 
     [HttpGet("student")]
     [Authorize(Roles = "Student")]
