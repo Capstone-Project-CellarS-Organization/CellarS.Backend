@@ -50,7 +50,7 @@ builder.Services.AddOpenApi(options =>
 
                 return Task.CompletedTask;
             });
-        });
+    });
 
 // DbContext configuration
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")

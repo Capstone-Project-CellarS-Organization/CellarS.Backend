@@ -56,6 +56,38 @@ public sealed class ClassesController(AppDbContext db, IConfiguration configurat
         return Created($"/api/classes/{newClass.ClassId}", new ClassCreated(newClass.ClassId, newClass.Title, code, newClass.Term));
     }
 
+    [HttpGet("{classId:int}/students")]
+    [Authorize(Roles = "Educator")]
+    public async Task<IActionResult> GetClassStudents(
+        int classId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetUserId(out var educatorId))
+            return Unauthorized();
+
+        // Only the educator who owns this class can view its students.
+        var classExists = await db.Classes.AnyAsync(
+            x => x.ClassId == classId && x.EducatorId == educatorId,
+            cancellationToken
+        );
+
+        if (!classExists)
+            return NotFound(new { error = "Class not found." });
+
+        // Retrieve enrolled students from the existing database.
+        var students = await db.StudentClasses
+            .Where(x => x.ClassId == classId)
+            .OrderBy(x => x.Student.User.Name)
+            .Select(x => new ClassStudentResponse(
+                x.StudentId,
+                x.Student.User.Name,
+                x.Student.User.Email
+            ))
+            .ToListAsync(cancellationToken);
+
+        return Ok(students);
+    }
+    
     [HttpPost("{classId:int}/students")]
     [Authorize(Roles = "Educator")]
     public async Task<IActionResult> AddStudent(int classId, [FromBody] AddStudentRequest request, CancellationToken cancellationToken)
@@ -147,4 +179,9 @@ public sealed class ClassesController(AppDbContext db, IConfiguration configurat
     public sealed record StudentClassSummary(int ClassId, string Title, string ClassCode, string? Term, string EducatorName, List<AssignedBook> AssignedBooks);
     public sealed record AssignedBook(int BookId, string Title, string Author, string Genre, string? Description,
         string? CoverImageUrl, string? ISBN, string Status, string PublisherName, DateTime? PublishedAt, bool IsRequired);
+    public sealed record ClassStudentResponse(
+    int StudentId,
+    string Name,
+    string Email
+);
 }
