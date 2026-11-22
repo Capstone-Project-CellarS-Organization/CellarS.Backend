@@ -145,6 +145,8 @@ builder.Services.AddSingleton<BlobServiceClient>(services =>
 builder.Services.AddSingleton<IProfilePictureStorage, ProfilePictureStorage>();
 // Book Content Storage
 builder.Services.AddSingleton<BookContentStorage>();
+builder.Services.AddScoped<AvailableBookCatalog>();
+builder.Services.AddScoped<RecommendationService>();
 
 var app = builder.Build();
 

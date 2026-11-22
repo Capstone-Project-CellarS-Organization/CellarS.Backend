@@ -328,47 +328,14 @@ namespace CellarS.Backend.Controllers
         // List books that are approved
         [HttpGet]
         [AllowAnonymous]
-        public async Task<ActionResult<IEnumerable<BookResponse>>> GetApprovedBooks()
+        public async Task<ActionResult<IEnumerable<BookResponse>>> GetApprovedBooks(
+            [FromServices] AvailableBookCatalog catalog,
+            CancellationToken ct
+        )
         {
-            var books = await _context.Books
-                .Include(b => b.Publisher)
-                .ThenInclude(p => p.User)
-                .Where(b => b.Status == "Approved")
-                .ToListAsync();
+            var books = await catalog.LoadAsync(ct);
 
-            var availableBooks = new List<Book>();
-
-            foreach (var book in books)
-            {
-                if (book.HasBorrowableRights
-                    && await _storage.ExistsAsync(
-                        book.BookId,
-                        HttpContext.RequestAborted))
-                {
-                    availableBooks.Add(book);
-                }
-            }
-
-            books = availableBooks;
-
-            var response = books.Select(book => new BookResponse
-            {
-                BookId = book.BookId,
-                Title = book.Title,
-                Author = book.Author,
-                Genre = book.Genre,
-                Description = book.Description,
-                ISBN = book.ISBN,
-                PublishedAt = book.PublishedAt,
-                CoverImageUrl = book.CoverImageUrl,
-                RightsType = book.RightsType,
-                LicenseName = book.LicenseName,
-                RightsEvidenceUrl = book.RightsEvidenceUrl,
-                Status = book.Status,
-                PublisherName = book.Publisher.CompanyName ?? book.Publisher.User.Name
-            });
-
-            return Ok(response);
+            return Ok(books.Select(AvailableBookCatalog.Map));
         }
     }
 }

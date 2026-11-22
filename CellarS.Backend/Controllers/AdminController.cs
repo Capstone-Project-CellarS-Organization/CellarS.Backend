@@ -115,6 +115,11 @@ namespace CellarS.Backend.Controllers
             if (user.StudentProfile != null) _context.Students.Remove(user.StudentProfile);
             if (user.AdminProfile != null) _context.Admins.Remove(user.AdminProfile);
 
+            _context.Recommendations.RemoveRange(
+            await _context.Recommendations
+                .Where(r => r.UserId == id)
+                .ToListAsync());
+
             _context.Users.Remove(user);
             await _context.SaveChangesAsync();
 
@@ -158,6 +163,11 @@ namespace CellarS.Backend.Controllers
             {
                 return NotFound("Book not found.");
             }
+
+            _context.Recommendations.RemoveRange(
+            await _context.Recommendations
+                .Where(r => r.BookId == id)
+                .ToListAsync());
 
             _context.Books.Remove(book);
             await _context.SaveChangesAsync();
