@@ -148,6 +148,12 @@ builder.Services.AddSingleton<BookContentStorage>();
 builder.Services.AddScoped<AvailableBookCatalog>();
 builder.Services.AddScoped<RecommendationService>();
 
+builder.Services.AddHttpClient("BookEmbeddings", client =>
+    client.Timeout = TimeSpan.FromSeconds(45));
+
+builder.Services.AddSingleton<OpenAiBookEmbeddings>();
+builder.Services.AddScoped<BookDiscoveryService>();
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
