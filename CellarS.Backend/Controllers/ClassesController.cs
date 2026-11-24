@@ -89,6 +89,246 @@ public sealed class ClassesController(AppDbContext db, BlobServiceClient blobSer
         return Ok(students);
     }
 
+
+    [HttpGet("{classId:int}/progress")]
+    [Authorize(Roles = "Educator")]
+    public async Task<IActionResult> GetStudentProgress(
+        int classId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetUserId(out var educatorId))
+            return Unauthorized();
+
+        var classExists = await db.Classes.AnyAsync(
+            x => x.ClassId == classId &&
+                 x.EducatorId == educatorId,
+            cancellationToken);
+
+        if (!classExists)
+            return NotFound(new { error = "Class not found." });
+
+        var students = await db.StudentClasses
+            .AsNoTracking()
+            .Where(x => x.ClassId == classId)
+            .OrderBy(x => x.Student.User.Name)
+            .Select(x => new
+            {
+                x.StudentId,
+                Name = x.Student.User.Name,
+                Email = x.Student.User.Email
+            })
+            .ToListAsync(cancellationToken);
+
+        var books = await db.ClassBooks
+            .AsNoTracking()
+            .Where(x => x.ClassId == classId &&
+                        x.Book.Status == "Approved")
+            .Select(x => new
+            {
+                x.BookId,
+                Title = x.Book.Title,
+                x.IsRequired
+            })
+            .ToListAsync(cancellationToken);
+
+        var studentIds = students
+            .Select(x => x.StudentId)
+            .ToList();
+
+        var bookIds = books
+            .Select(x => x.BookId)
+            .ToList();
+
+        var progressEntries = await db.ReadingProgressEntries
+            .AsNoTracking()
+            .Where(x => studentIds.Contains(x.UserId) &&
+                        bookIds.Contains(x.BookId))
+            .ToListAsync(cancellationToken);
+
+        var progressLookup = progressEntries.ToDictionary(
+            x => (x.UserId, x.BookId));
+
+
+        var result = students.Select(student => new
+        {
+            student.StudentId,
+            student.Name,
+            student.Email,
+
+            Books = books.Select(book =>
+            {
+                progressLookup.TryGetValue(
+                    (student.StudentId, book.BookId),
+                    out var progress);
+
+                var progressPct = progress?.ProgressPct ?? 0m;
+
+                return new
+                {
+                    book.BookId,
+                    book.Title,
+                    book.IsRequired,
+
+                    ProgressPct = progressPct,
+
+                    CurrentLocation = progress?.CurrentLocation,
+
+                    LastOpenedAt = progress?.LastOpenedAt,
+
+                    Status = progressPct >= 100m
+                        ? "Completed"
+                        : progressPct > 0m
+                            ? "In Progress"
+                            : "Not Started"
+                };
+            }).ToList()
+        }).ToList();
+
+        return Ok(result);
+    }
+
+
+    [HttpGet("{classId:int}/analytics")]
+    [Authorize(Roles = "Educator")]
+    public async Task<IActionResult> GetEducatorAnalytics(
+        int classId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetUserId(out var educatorId))
+            return Unauthorized();
+
+        var classEntity = await db.Classes
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                x => x.ClassId == classId &&
+                     x.EducatorId == educatorId,
+                cancellationToken);
+
+        if (classEntity == null)
+            return NotFound(new { error = "Class not found." });
+
+        var students = await db.StudentClasses
+            .AsNoTracking()
+            .Where(x => x.ClassId == classId)
+            .Select(x => new
+            {
+                x.StudentId,
+                Name = x.Student.User.Name
+            })
+            .ToListAsync(cancellationToken);
+
+        var books = await db.ClassBooks
+            .AsNoTracking()
+            .Where(x => x.ClassId == classId &&
+                        x.Book.Status == "Approved")
+            .Select(x => new
+            {
+                x.BookId,
+                Title = x.Book.Title
+            })
+            .ToListAsync(cancellationToken);
+
+        var studentIds = students
+            .Select(x => x.StudentId)
+            .ToList();
+
+        var bookIds = books
+            .Select(x => x.BookId)
+            .ToList();
+
+        var progressEntries = await db.ReadingProgressEntries
+            .AsNoTracking()
+            .Where(x => studentIds.Contains(x.UserId) &&
+                        bookIds.Contains(x.BookId))
+            .ToListAsync(cancellationToken);
+
+        var progressLookup = progressEntries.ToDictionary(
+            x => (x.UserId, x.BookId));
+
+        var readingTasks = students.SelectMany(student =>
+            books.Select(book =>
+            {
+                progressLookup.TryGetValue(
+                    (student.StudentId, book.BookId),
+                    out var progress);
+
+                return new
+                {
+                    student.StudentId,
+                    student.Name,
+                    book.BookId,
+                    book.Title,
+                    ProgressPct = progress?.ProgressPct ?? 0m
+                };
+            })
+        ).ToList();
+
+        var totalTasks = readingTasks.Count;
+
+        var completed = readingTasks.Count(
+            x => x.ProgressPct >= 100m);
+
+        var inProgress = readingTasks.Count(
+            x => x.ProgressPct > 0m &&
+                 x.ProgressPct < 100m);
+
+        var notStarted = readingTasks.Count(
+            x => x.ProgressPct == 0m);
+
+        var averageProgress = totalTasks == 0
+            ? 0m
+            : Math.Round(
+                readingTasks.Average(x => x.ProgressPct), 2);
+
+        var completionRate = totalTasks == 0
+            ? 0m
+            : Math.Round(
+                completed * 100m / totalTasks, 2);
+
+        var studentPerformance = students.Select(student =>
+        {
+            var tasks = readingTasks
+                .Where(x => x.StudentId == student.StudentId)
+                .ToList();
+
+            return new
+            {
+                student.StudentId,
+                student.Name,
+
+                AverageProgress = tasks.Count == 0
+                    ? 0m
+                    : Math.Round(
+                        tasks.Average(x => x.ProgressPct), 2),
+
+                CompletedBooks = tasks.Count(
+                    x => x.ProgressPct >= 100m),
+
+                TotalAssignedBooks = books.Count
+            };
+        }).ToList();
+
+        return Ok(new
+        {
+            classEntity.ClassId,
+            ClassName = classEntity.Title,
+
+            TotalStudents = students.Count,
+            TotalAssignedBooks = books.Count,
+            TotalReadingTasks = totalTasks,
+
+            AverageProgress = averageProgress,
+            CompletionRate = completionRate,
+
+            Completed = completed,
+            InProgress = inProgress,
+            NotStarted = notStarted,
+
+            StudentPerformance = studentPerformance
+        });
+    }
+
+
     [HttpPost("{classId:int}/students")]
     [Authorize(Roles = "Educator")]
     public async Task<IActionResult> AddStudent(int classId, [FromBody] AddStudentRequest request, CancellationToken cancellationToken)
