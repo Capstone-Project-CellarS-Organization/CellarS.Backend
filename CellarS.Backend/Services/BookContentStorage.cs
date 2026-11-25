@@ -1,3 +1,4 @@
+using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 
@@ -29,6 +30,10 @@ public sealed class BookContentStorage
             pdf,
             new BlobUploadOptions
             {
+                Conditions = new BlobRequestConditions
+                {
+                    IfNoneMatch = ETag.All
+                },
                 HttpHeaders = new BlobHttpHeaders
                 {
                     ContentType = "application/pdf",

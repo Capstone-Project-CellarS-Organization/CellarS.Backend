@@ -93,19 +93,26 @@ namespace CellarS.Backend.Controllers
                 return BadRequest(new { error = "Name, email, and password are required." });
             }
 
-            var roleName = request.RoleName?.Trim().ToLowerInvariant() switch
-            {
-                "reader" => "Reader",
-                "student" => "Student",
-                "publisher" => "Publisher",
-                _ => null
-            };
+            var allowEducatorRegistration =
+                _environment.IsDevelopment()
+                && _config.GetValue<bool>(
+                    "DevelopmentFeatures:AllowEducatorRegistration");
+
+            var roleName =
+                request.RoleName?.Trim().ToLowerInvariant() switch
+                {
+                    "reader" => "Reader",
+                    "student" => "Student",
+                    "publisher" => "Publisher",
+                    "educator" when allowEducatorRegistration => "Educator",
+                    _ => null
+                };
 
             if (roleName is null)
             {
                 return BadRequest(new
                 {
-                    error = "Registration is available for Reader, Student, or Publisher."
+                    error = "Registration is not available for this role."
                 });
             }
 
@@ -360,7 +367,10 @@ namespace CellarS.Backend.Controllers
         [HttpPost("create-admin")]
         public async Task<IActionResult> CreateAdmin()
         {
-            if (!_environment.IsDevelopment())
+            // Disabled by default. Do not enable this endpoint while the API
+            // is publicly reachable through a tunnel or other public address.
+            if (!_environment.IsDevelopment()
+                || !_config.GetValue<bool>("DevelopmentFeatures:AllowCreateAdmin"))
             {
                 return NotFound();
             }

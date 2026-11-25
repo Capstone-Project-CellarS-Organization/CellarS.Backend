@@ -18,7 +18,39 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+//builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((document, context, cancellationToken) =>
+    {
+        document.Components ??= new Microsoft.OpenApi.OpenApiComponents();
+
+        document.Components.SecuritySchemes ??=
+            new Dictionary<string, Microsoft.OpenApi.IOpenApiSecurityScheme>();
+
+        document.Components.SecuritySchemes["Bearer"] =
+            new Microsoft.OpenApi.OpenApiSecurityScheme
+            {
+                Type = Microsoft.OpenApi.SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT",
+                Description = "Enter your JWT access token."
+            };
+
+        document.Security ??=
+            new List<Microsoft.OpenApi.OpenApiSecurityRequirement>();
+
+        document.Security.Add(
+            new Microsoft.OpenApi.OpenApiSecurityRequirement
+            {
+                [new Microsoft.OpenApi.OpenApiSecuritySchemeReference(
+                    "Bearer",
+                    document)] = new List<string>()
+            });
+
+                return Task.CompletedTask;
+            });
+    });
 
 // DbContext configuration
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
@@ -174,6 +206,12 @@ app.UseAuthorization();
 
 app.MapControllers();
 
-await DatabaseInitializer.InitializeAsync(app.Services);
+//await DatabaseInitializer.InitializeAsync(app.Services);
+// Temporary local workaround: skip migrations and seed data.
+if (!(app.Environment.IsDevelopment()
+    && app.Configuration.GetValue<bool>("Database:SkipInitialization")))
+{
+    await DatabaseInitializer.InitializeAsync(app.Services);
+}
 
 app.Run();

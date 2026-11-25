@@ -4,6 +4,7 @@ using CellarS.Backend.Data;
 using CellarS.Backend.Models;
 using CellarS.Backend.Models.DTO;
 using CellarS.Backend.Services;
+using Azure.Storage.Blobs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -38,7 +39,7 @@ namespace CellarS.Backend.Controllers
 
             return int.Parse(sub);
         }
-        
+
         [HttpPost]
         [Authorize(Roles = "Publisher")]
         public async Task<ActionResult<BookResponse>> CreateBook([FromBody] CreateBookRequest request)
@@ -285,7 +286,7 @@ namespace CellarS.Backend.Controllers
 
             return Ok(result);
         }
-        
+
         // Get a single book if approved
         [HttpGet("{id:int}")]
         [AllowAnonymous]
@@ -326,6 +327,7 @@ namespace CellarS.Backend.Controllers
         }
 
         // List books that are approved
+
         [HttpGet]
         [AllowAnonymous]
         public async Task<ActionResult<IEnumerable<BookResponse>>> GetApprovedBooks(
@@ -337,5 +339,6 @@ namespace CellarS.Backend.Controllers
 
             return Ok(books.Select(AvailableBookCatalog.Map));
         }
+
     }
 }
