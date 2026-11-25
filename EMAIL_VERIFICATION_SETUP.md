@@ -16,8 +16,11 @@ For Azure App Service, set these application settings. Keep the SMTP username an
 | `Email__From` | Verified sender address |
 | `Email__VerificationBaseUrl` | `https://<app-host>/api/auth/verify-email` |
 | `Email__VerificationLifetimeHours` | `24` |
+| `Email__PasswordResetBaseUrl` | `https://<app-host>/api/auth/reset-password` |
 
-The SQL Server migration adds email-verification fields to `Users`. The reader font preference already has its own migration on this branch. Existing rows stay verified by default. The backend applies pending SQL Server migrations at startup.
+Password reset links expire after 30 minutes and can be used once. Set the explicit reset URL above in production. If it is omitted, the backend derives `/reset-password` from `Email__VerificationBaseUrl`; the request `Host` header is never used to create production reset links. The API always returns the same message whether or not an account exists. Configure SMTP in production so the user receives the link; development writes it to the backend log.
+
+The SQL Server migrations add email-verification and password-reset fields to `Users`. Password reset stores only a SHA-256 token hash, and completes with a conditional one-time update. The reader font preference already has its own migration on this branch. Existing rows stay verified by default. The backend applies pending SQL Server migrations at startup.
 
 The Swift app uses `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/resend-verification`, and `GET /api/me`. Email confirmation uses the link’s `GET /api/auth/verify-email` page followed by its form `POST`. Reader font persistence uses `PUT /api/readers/me/preferences`.
 

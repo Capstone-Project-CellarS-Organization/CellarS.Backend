@@ -13,6 +13,8 @@ public class User
     public bool EmailVerified { get; set; } = true;
     public string? EmailVerificationTokenHash { get; set; }
     public DateTime? EmailVerificationExpiresAt { get; set; }
+    public string? PasswordResetTokenHash { get; set; }
+    public DateTime? PasswordResetExpiresAt { get; set; }
     public bool UseDyslexicFont { get; set; }
     public string FontPreference { get; set; } = ReaderFonts.System;
     public string? ProfilePictureUrl { get; set; }

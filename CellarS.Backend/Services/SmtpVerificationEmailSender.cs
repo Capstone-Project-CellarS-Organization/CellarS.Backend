@@ -37,4 +37,28 @@ public sealed class SmtpVerificationEmailSender(IConfiguration configuration) : 
 
         await client.SendMailAsync(message, cancellationToken);
     }
+
+    public async Task SendPasswordResetAsync(User user, string resetUrl, CancellationToken cancellationToken)
+    {
+        var host = configuration["Email:Smtp:Host"];
+        var from = configuration["Email:From"];
+        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(from))
+            throw new InvalidOperationException("Configure Email:Smtp:Host and Email:From to send password reset email.");
+
+        using var message = new MailMessage(from, user.Email)
+        {
+            Subject = "Reset your CellarS password",
+            Body = $"Hello {user.Name},\r\n\r\nUse this link to reset your CellarS password. It expires in 30 minutes and can only be used once:\r\n{resetUrl}\r\n\r\nIf you did not request this, you can ignore this email.",
+            IsBodyHtml = false
+        };
+        using var client = new SmtpClient(host, configuration.GetValue<int?>("Email:Smtp:Port") ?? 587)
+        {
+            EnableSsl = configuration.GetValue<bool?>("Email:Smtp:EnableSsl") ?? true,
+            UseDefaultCredentials = false
+        };
+        var username = configuration["Email:Smtp:Username"];
+        if (!string.IsNullOrWhiteSpace(username))
+            client.Credentials = new NetworkCredential(username, configuration["Email:Smtp:Password"]);
+        await client.SendMailAsync(message, cancellationToken);
+    }
 }

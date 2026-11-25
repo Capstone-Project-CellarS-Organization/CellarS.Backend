@@ -313,6 +313,83 @@ namespace CellarS.Backend.Controllers
             return Ok(new { message = "If the account needs verification, a new email has been sent." });
         }
 
+        [HttpPost("request-password-reset")]
+        public async Task<IActionResult> RequestPasswordReset([FromBody] ResendVerificationRequest request)
+        {
+            const string responseMessage = "If an active verified account uses that email, a password reset link has been sent.";
+            if (string.IsNullOrWhiteSpace(request.Email)) return Ok(new { message = responseMessage });
+
+            var email = request.Email.Trim().ToLowerInvariant();
+            var user = await _context.Users.FirstOrDefaultAsync(item =>
+                item.Email.ToLower() == email && item.IsActive && item.EmailVerified);
+            if (user is null) return Ok(new { message = responseMessage });
+
+            var rawToken = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+            var resetUrl = BuildPasswordResetUrl(user.Email, rawToken);
+            if (string.IsNullOrWhiteSpace(resetUrl))
+            {
+                _logger.LogError("Password reset URL is not configured for this environment.");
+                return Ok(new { message = responseMessage });
+            }
+
+            user.PasswordResetTokenHash = HashVerificationToken(rawToken);
+            user.PasswordResetExpiresAt = DateTime.UtcNow.AddMinutes(30);
+            await _context.SaveChangesAsync();
+
+            try
+            {
+                await _verificationEmailSender.SendPasswordResetAsync(user, resetUrl, HttpContext.RequestAborted);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError(exception, "Could not send a password-reset email for user {UserId}.", user.UserId);
+            }
+            return Ok(new { message = responseMessage });
+        }
+
+        [HttpGet("reset-password")]
+        public async Task<IActionResult> ResetPassword([FromQuery] string email, [FromQuery] string token)
+        {
+            SetPasswordResetHeaders();
+            if (!await IsPasswordResetTokenValidAsync(email, token))
+                return PasswordResetPage(false, "This password-reset link is invalid or expired. Request a new one in CellarS.");
+
+            return Content(PasswordResetFormPage(email, token), "text/html");
+        }
+
+        [HttpPost("reset-password")]
+        public async Task<IActionResult> CompletePasswordReset(
+            [FromForm] string email, [FromForm] string token, [FromForm] string password)
+        {
+            SetPasswordResetHeaders();
+            if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+                return PasswordResetPage(false, "Choose a password with at least 8 characters.");
+
+            var normalizedEmail = email?.Trim().ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(normalizedEmail) || string.IsNullOrWhiteSpace(token))
+                return PasswordResetPage(false, "This password-reset link is invalid or expired. Request a new one in CellarS.");
+
+            var tokenHash = HashVerificationToken(token);
+            var user = await _context.Users.FirstOrDefaultAsync(item => item.Email.ToLower() == normalizedEmail
+                && item.IsActive && item.EmailVerified && item.PasswordResetTokenHash == tokenHash
+                && item.PasswordResetExpiresAt > DateTime.UtcNow);
+            if (user is null)
+                return PasswordResetPage(false, "This password-reset link is invalid or expired. Request a new one in CellarS.");
+
+            var newPasswordHash = _passwordHasher.HashPassword(user, password);
+            var now = DateTime.UtcNow;
+            var updatedRows = await _context.Users
+                .Where(item => item.UserId == user.UserId && item.IsActive && item.EmailVerified
+                    && item.PasswordResetTokenHash == tokenHash && item.PasswordResetExpiresAt > now)
+                .ExecuteUpdateAsync(updates => updates
+                    .SetProperty(item => item.PasswordHash, newPasswordHash)
+                    .SetProperty(item => item.PasswordResetTokenHash, (string?)null)
+                    .SetProperty(item => item.PasswordResetExpiresAt, (DateTime?)null));
+            if (updatedRows != 1)
+                return PasswordResetPage(false, "This password-reset link is invalid or expired. Request a new one in CellarS.");
+            return PasswordResetPage(true, "Your password has been reset. Return to CellarS and sign in with your new password.");
+        }
+
         // Post: api/auth/logout
         [Authorize]
         [HttpPost("logout")]
@@ -464,6 +541,72 @@ namespace CellarS.Backend.Controllers
                 && user.EmailVerificationExpiresAt > DateTime.UtcNow
                     ? user
                     : null;
+        }
+
+        private async Task<User?> FindPasswordResetUserAsync(string email, string token)
+        {
+            if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(token)) return null;
+            var normalizedEmail = email.Trim().ToLowerInvariant();
+            var tokenHash = HashVerificationToken(token);
+            return await _context.Users.FirstOrDefaultAsync(item =>
+                item.Email.ToLower() == normalizedEmail && item.IsActive && item.EmailVerified
+                && item.PasswordResetTokenHash == tokenHash
+                && item.PasswordResetExpiresAt > DateTime.UtcNow);
+        }
+
+        private async Task<bool> IsPasswordResetTokenValidAsync(string email, string token) =>
+            await FindPasswordResetUserAsync(email, token) is not null;
+
+        private string? BuildPasswordResetUrl(string email, string token)
+        {
+            var configuredUrl = _config["Email:PasswordResetBaseUrl"]
+                ?? _config["Email:VerificationBaseUrl"];
+            if (!string.IsNullOrWhiteSpace(configuredUrl)
+                && Uri.TryCreate(configuredUrl, UriKind.Absolute, out var configuredUri)
+                && configuredUri.Scheme == Uri.UriSchemeHttps
+                && !string.IsNullOrWhiteSpace(configuredUri.Host))
+            {
+                var builder = new UriBuilder(configuredUri);
+                if (string.IsNullOrWhiteSpace(_config["Email:PasswordResetBaseUrl"]))
+                {
+                    var parent = builder.Path[..Math.Max(0, builder.Path.LastIndexOf('/'))];
+                    builder.Path = $"{parent}/reset-password";
+                }
+                builder.Query = $"email={Uri.EscapeDataString(email)}&token={Uri.EscapeDataString(token)}";
+                builder.Fragment = string.Empty;
+                return builder.Uri.AbsoluteUri;
+            }
+
+            return _environment.IsDevelopment()
+                ? Url.ActionLink(nameof(ResetPassword), values: new { email, token })
+                : null;
+        }
+
+        private void SetPasswordResetHeaders()
+        {
+            Response.Headers.CacheControl = "no-store";
+            Response.Headers["Referrer-Policy"] = "no-referrer";
+            Response.Headers.XContentTypeOptions = "nosniff";
+            Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+        }
+
+        private static ContentResult PasswordResetPage(bool succeeded, string message)
+        {
+            var safeMessage = System.Net.WebUtility.HtmlEncode(message);
+            var heading = succeeded ? "Password reset complete" : "Password reset unavailable";
+            return new ContentResult
+            {
+                Content = $"<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{heading} | CellarS</title><body style=\"font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#182323\"><h1>{heading}</h1><p>{safeMessage}</p></body></html>",
+                ContentType = "text/html",
+                StatusCode = succeeded ? StatusCodes.Status200OK : StatusCodes.Status400BadRequest
+            };
+        }
+
+        private static string PasswordResetFormPage(string email, string token)
+        {
+            var safeEmail = System.Net.WebUtility.HtmlEncode(email);
+            var safeToken = System.Net.WebUtility.HtmlEncode(token);
+            return $"<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Reset password | CellarS</title><body style=\"font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#182323\"><h1>Reset your password</h1><p>Choose a new password with at least 8 characters.</p><form method=\"post\" action=\"/api/auth/reset-password\"><input type=\"hidden\" name=\"email\" value=\"{safeEmail}\"><input type=\"hidden\" name=\"token\" value=\"{safeToken}\"><label>New password<br><input type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required style=\"font:inherit;padding:10px;margin:10px 0;width:100%;box-sizing:border-box\"></label><button style=\"padding:12px 18px;background:#176b45;color:white;border:0;border-radius:8px;font:inherit\" type=\"submit\">Save new password</button></form></body></html>";
         }
 
         private IActionResult VerificationError(string message) => new ContentResult
