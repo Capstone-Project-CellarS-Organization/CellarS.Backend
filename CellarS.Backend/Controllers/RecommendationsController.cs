@@ -91,4 +91,66 @@ public sealed class RecommendationsController(
 
         return NoContent();
     }
+
+    public sealed record DismissedBook(
+    int BookId,
+    string Title,
+    string Author,
+    string? CoverImageUrl);
+
+    [HttpGet("dismissed")]
+    [ResponseCache(
+        NoStore = true,
+        Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetDismissed(
+        CancellationToken ct)
+    {
+        var id = await ReaderId(ct);
+
+        if (id is null)
+            return Unauthorized();
+
+        // Return each book once, even if older data contains
+        // multiple recommendation records for that book.
+        var books = await db.Books
+            .AsNoTracking()
+            .Where(b => b.Recommendations.Any(r =>
+                r.UserId == id.Value && r.IsDismissed))
+            .OrderBy(b => b.Title)
+            .ThenBy(b => b.BookId)
+            .Select(b => new DismissedBook(
+                b.BookId,
+                b.Title,
+                b.Author,
+                b.CoverImageUrl))
+            .ToListAsync(ct);
+
+        return Ok(books);
+    }
+
+    [HttpDelete("{bookId:int}/dismiss")]
+    public async Task<IActionResult> Restore(
+        int bookId,
+        CancellationToken ct)
+    {
+        var id = await ReaderId(ct);
+
+        if (id is null)
+            return Unauthorized();
+
+        // Clear all matching dismissals for this reader only.
+        // Preserve the recommendation records and their history.
+        await db.Recommendations
+            .Where(r =>
+                r.UserId == id.Value
+                && r.BookId == bookId
+                && r.IsDismissed)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    r => r.IsDismissed,
+                    false),
+                ct);
+
+        return NoContent();
+    }
 }
