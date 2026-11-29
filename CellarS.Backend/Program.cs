@@ -93,6 +93,7 @@ else
 
 // Password hasher for hashing/verifying passwords
 builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
+builder.Services.AddSingleton<GoogleIdTokenVerifier>();
 
 // JWT Authentication
 var jwtSection = builder.Configuration.GetSection("Jwt");
@@ -200,6 +201,18 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+// Provide a server UTC sample so clients can validate expiry independently of device time.
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers["X-Server-Time-Unix-Ms"] =
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Task.CompletedTask;
+    });
+    await next();
+});
 
 app.UseAuthentication();
 app.UseAuthorization();

@@ -22,4 +22,5 @@ public class BookResponse
     public DateTime? LoanBorrowedAt { get; set; }
     public DateTime? LoanDueAt { get; set; }
     public string? LoanStatus { get; set; }
+    public int? LoanRenewalCount { get; set; }
 }

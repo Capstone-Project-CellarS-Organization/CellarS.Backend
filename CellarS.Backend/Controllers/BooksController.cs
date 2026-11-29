@@ -41,7 +41,7 @@ namespace CellarS.Backend.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Publisher")]
+        [Authorize(Roles = "Reader,Publisher")]
         public async Task<ActionResult<BookResponse>> CreateBook([FromBody] CreateBookRequest request)
         {
             if (!request.RightsConfirmed
@@ -53,10 +53,9 @@ namespace CellarS.Backend.Controllers
 
             var userId = GetCurrentUserId();
 
-            // Verify that the user is actually a publisher
             var publisher = await _context.Publishers
-                .Include(p => p.User)
-                .FirstOrDefaultAsync(p => p.UserId == userId);
+                .Include(profile => profile.User)
+                .FirstOrDefaultAsync(profile => profile.UserId == userId);
 
             if (publisher == null)
             {
@@ -109,7 +108,7 @@ namespace CellarS.Backend.Controllers
         }
 
         [HttpPut("{id:int}/rights")]
-        [Authorize(Roles = "Publisher")]
+        [Authorize(Roles = "Reader,Publisher")]
         public async Task<IActionResult> UpdateBookRights(int id, [FromBody] UpdateBookRightsRequest request)
         {
             if (!request.RightsConfirmed
@@ -249,7 +248,7 @@ namespace CellarS.Backend.Controllers
 
         // Publisher get uloaded books
         [HttpGet("/api/publisher/books")]
-        [Authorize(Roles = "Publisher")]
+        [Authorize(Roles = "Reader,Publisher")]
         public async Task<ActionResult<IEnumerable<BookResponse>>> GetPublisherBooks()
         {
             var userId = GetCurrentUserId();
@@ -257,10 +256,7 @@ namespace CellarS.Backend.Controllers
             var publisher = await _context.Publishers
                 .Include(p => p.User)
                 .FirstOrDefaultAsync(p => p.UserId == userId);
-            if (publisher == null)
-            {
-                return Forbid("You are not registered as a publisher.");
-            }
+            if (publisher == null) return Ok(Array.Empty<BookResponse>());
 
             var books = await _context.Books
                 .Include(b => b.Publisher)

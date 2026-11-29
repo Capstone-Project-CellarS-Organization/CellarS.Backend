@@ -538,7 +538,8 @@ namespace CellarS.Backend.Migrations.SqlServer
 
                     b.Property<string>("Email")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
 
                     b.Property<DateTime?>("EmailVerificationExpiresAt")
                         .HasColumnType("datetime2");
@@ -587,6 +588,9 @@ namespace CellarS.Backend.Migrations.SqlServer
                         .HasColumnType("bit");
 
                     b.HasKey("UserId");
+
+                    b.HasIndex("Email")
+                        .IsUnique();
 
                     b.HasIndex("RoleId");
 

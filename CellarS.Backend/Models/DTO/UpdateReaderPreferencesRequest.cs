@@ -9,13 +9,17 @@ public class UpdateReaderPreferencesRequest : IValidatableObject
 
     public string? FontPreference { get; set; }
 
+    [MaxLength(500)]
+    public string? PreferredGenres { get; set; }
+
     public IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
     {
-        if (FontPreference is null && UseDyslexicFont is null)
+        if (FontPreference is null && UseDyslexicFont is null
+            && PreferredGenres is null)
         {
             yield return new ValidationResult(
-                "A font preference is required.");
+                "At least one preference must be provided.");
         }
 
         if (FontPreference is not null
@@ -24,6 +28,14 @@ public class UpdateReaderPreferencesRequest : IValidatableObject
             yield return new ValidationResult(
                 "Choose a supported font.",
                 [nameof(FontPreference)]);
+        }
+
+        if (PreferredGenres is not null
+            && PreferredGenres.Split([',', ';', '|'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Any(genre => genre.Length > 60))
+        {
+            yield return new ValidationResult(
+                "Each preferred genre must be 60 characters or fewer.",
+                [nameof(PreferredGenres)]);
         }
 
         if (FontPreference is not null

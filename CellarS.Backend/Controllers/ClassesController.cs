@@ -340,12 +340,22 @@ public sealed class ClassesController(
         if (string.IsNullOrWhiteSpace(request.Email)) return BadRequest(new { error = "Enter the student's email address." });
         var email = request.Email.Trim().ToLowerInvariant();
         var student = await db.Students.Include(x => x.User)
-            .FirstOrDefaultAsync(x => x.User.Email.ToLower() == email && x.User.IsActive && x.User.EmailVerified, cancellationToken);
+            .FirstOrDefaultAsync(x => x.User.Email == email && x.User.IsActive && x.User.EmailVerified, cancellationToken);
         if (student is null) return NotFound(new { error = "No active verified student account was found for that email." });
         if (await db.StudentClasses.AnyAsync(x => x.ClassId == classId && x.StudentId == student.UserId, cancellationToken))
             return Conflict(new { error = "That student is already in this class." });
         db.StudentClasses.Add(new StudentClass { ClassId = classId, StudentId = student.UserId, EnrolledAt = DateTime.UtcNow });
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            if (await db.StudentClasses.AnyAsync(x => x.ClassId == classId && x.StudentId == student.UserId, cancellationToken))
+                return Conflict(new { error = "That student is already in this class." });
+            throw;
+        }
         return Ok(new { message = "Student added to class." });
     }
 
@@ -450,7 +460,17 @@ public sealed class ClassesController(
         if (await db.StudentClasses.AnyAsync(x => x.ClassId == classEntity.ClassId && x.StudentId == studentId, cancellationToken))
             return Conflict(new { error = "You have already joined this class." });
         db.StudentClasses.Add(new StudentClass { ClassId = classEntity.ClassId, StudentId = studentId, EnrolledAt = DateTime.UtcNow });
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            if (await db.StudentClasses.AnyAsync(x => x.ClassId == classEntity.ClassId && x.StudentId == studentId, cancellationToken))
+                return Conflict(new { error = "You have already joined this class." });
+            throw;
+        }
         return Ok(new { message = "You joined the class." });
     }
 

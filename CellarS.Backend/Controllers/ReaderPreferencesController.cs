@@ -24,7 +24,8 @@ public class ReaderPreferencesController(AppDbContext context) : ControllerBase
 
         return new ReaderPreferencesResponse(
             reader.UseDyslexicFont,
-            reader.FontPreference);
+            reader.FontPreference,
+            reader.ReaderProfile?.PreferredGenres ?? string.Empty);
     }
 
     [HttpPut]
@@ -37,18 +38,38 @@ public class ReaderPreferencesController(AppDbContext context) : ControllerBase
         if (reader is null)
             return Unauthorized();
 
-        reader.FontPreference = request.FontPreference
-            ?? (request.UseDyslexicFont == true
-                ? ReaderFonts.OpenDyslexic
-                : ReaderFonts.System);
+        if (request.FontPreference is not null || request.UseDyslexicFont.HasValue)
+        {
+            reader.FontPreference = request.FontPreference
+                ?? (request.UseDyslexicFont == true
+                    ? ReaderFonts.OpenDyslexic
+                    : ReaderFonts.System);
 
-        reader.UseDyslexicFont =
-            reader.FontPreference == ReaderFonts.OpenDyslexic;
-                await context.SaveChangesAsync(cancellationToken);
+            reader.UseDyslexicFont =
+                reader.FontPreference == ReaderFonts.OpenDyslexic;
+        }
+
+        if (request.PreferredGenres is not null)
+        {
+            var genres = request.PreferredGenres
+                .Split([',', ';', '|'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Where(genre => !string.IsNullOrWhiteSpace(genre))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var profile = await context.Readers.SingleOrDefaultAsync(
+                item => item.UserId == reader.UserId,
+                cancellationToken);
+            if (profile is null) return BadRequest(new { error = "Reader profile not found." });
+            profile.PreferredGenres = string.Join(",", genres);
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
 
         return new ReaderPreferencesResponse(
             reader.UseDyslexicFont,
-            reader.FontPreference);
+            reader.FontPreference,
+            (await context.Readers.Where(item => item.UserId == reader.UserId)
+                .Select(item => item.PreferredGenres).SingleOrDefaultAsync(cancellationToken)) ?? string.Empty);
     }
 
     private async Task<User?> CurrentReader(
@@ -61,7 +82,7 @@ public class ReaderPreferencesController(AppDbContext context) : ControllerBase
             return null;
         }
 
-        return await context.Users.SingleOrDefaultAsync(
+        return await context.Users.Include(user => user.ReaderProfile).SingleOrDefaultAsync(
             u => u.UserId == userId
                 && u.IsActive
                 && u.Role.Name == "Reader",

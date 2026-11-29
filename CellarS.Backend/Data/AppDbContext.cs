@@ -39,6 +39,15 @@ public class AppDbContext : DbContext
         base.OnModelCreating(modelBuilder);
 
         modelBuilder.Entity<User>()
+            .Property(user => user.Email)
+            .HasMaxLength(320)
+            .IsRequired();
+
+        modelBuilder.Entity<User>()
+            .HasIndex(user => user.Email)
+            .IsUnique();
+
+        modelBuilder.Entity<User>()
             .Property(user => user.FontPreference)
             .HasMaxLength(32)
             .HasDefaultValue(ReaderFonts.System)

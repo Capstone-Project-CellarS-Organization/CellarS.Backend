@@ -30,7 +30,7 @@ public sealed class BookContentController : ControllerBase
     }
 
     [HttpPost]
-    [Authorize(Roles = "Publisher")]
+    [Authorize(Roles = "Reader,Publisher")]
     [RequestSizeLimit(MaximumPdfSize + 64 * 1024)]
     public async Task<IActionResult> Upload(
         int bookId,
@@ -146,6 +146,7 @@ public sealed class BookContentController : ControllerBase
         int bookId,
         CancellationToken cancellationToken)
     {
+        Response.Headers["X-CellarS-Server-Time-Utc"] = DateTime.UtcNow.ToString("O");
         if (!TryGetUserId(out var userId))
         {
             return Unauthorized(new
@@ -208,6 +209,7 @@ public sealed class BookContentController : ControllerBase
         int bookId,
         CancellationToken cancellationToken)
     {
+        Response.Headers["X-CellarS-Server-Time-Utc"] = DateTime.UtcNow.ToString("O");
         if (!TryGetUserId(out var userId))
         {
             return Unauthorized(new

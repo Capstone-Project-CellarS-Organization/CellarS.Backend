@@ -26,6 +26,7 @@ namespace CellarS.Backend.Controllers
         private readonly IWebHostEnvironment _environment;
         private readonly IVerificationEmailSender _verificationEmailSender;
         private readonly ILogger<AuthController> _logger;
+        private readonly GoogleIdTokenVerifier _googleTokenVerifier;
 
         public AuthController(
             AppDbContext context,
@@ -33,7 +34,8 @@ namespace CellarS.Backend.Controllers
             IConfiguration config,
             IWebHostEnvironment environment,
             IVerificationEmailSender verificationEmailSender,
-            ILogger<AuthController> logger)
+            ILogger<AuthController> logger,
+            GoogleIdTokenVerifier googleTokenVerifier)
         {
             _context = context;
             _passwordHasher = passwordHasher;
@@ -41,6 +43,7 @@ namespace CellarS.Backend.Controllers
             _environment = environment;
             _verificationEmailSender = verificationEmailSender;
             _logger = logger;
+            _googleTokenVerifier = googleTokenVerifier;
         }
         
         [Authorize]
@@ -117,7 +120,7 @@ namespace CellarS.Backend.Controllers
             }
 
             var email = request.Email.Trim().ToLowerInvariant();
-            var existing = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+            var existing = await _context.Users.FirstOrDefaultAsync(u => u.Email == email);
             if (existing != null)
             {
                 return BadRequest(new { error = "Email is already registered." });
@@ -212,7 +215,7 @@ namespace CellarS.Backend.Controllers
             var email = request.Email.Trim().ToLowerInvariant();
             var user = await _context.Users
                 .Include(u => u.Role)
-                .FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+                .FirstOrDefaultAsync(u => u.Email == email);
 
             if (user == null || !user.IsActive)
             {
@@ -254,6 +257,101 @@ namespace CellarS.Backend.Controllers
             };
         }
 
+        [HttpPost("google")]
+        [AllowAnonymous]
+        public async Task<ActionResult<AuthResponse>> LoginWithGoogle(
+            [FromBody] GoogleLoginRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(request.IdToken) || request.IdToken.Length > 16_384)
+                return BadRequest(new { error = "A valid Google identity token is required." });
+            if (string.IsNullOrWhiteSpace(request.Nonce) || request.Nonce.Length > 256)
+                return BadRequest(new { error = "A valid sign-in nonce is required." });
+
+            JwtSecurityToken googleToken;
+            try
+            {
+                googleToken = await _googleTokenVerifier.VerifyAsync(request.IdToken, cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Google sign-in is not configured." });
+            }
+            catch (SecurityTokenException)
+            {
+                return Unauthorized(new { error = "Google sign-in could not verify this account." });
+            }
+            catch (HttpRequestException)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Google sign-in is temporarily unavailable." });
+            }
+
+            var tokenNonce = googleToken.Claims.FirstOrDefault(claim => claim.Type == "nonce")?.Value;
+            if (!string.Equals(tokenNonce, request.Nonce, StringComparison.Ordinal))
+                return Unauthorized(new { error = "Google sign-in could not verify this request." });
+
+            var email = googleToken.Claims.FirstOrDefault(claim => claim.Type == "email")?.Value?.Trim().ToLowerInvariant();
+            var emailVerified = googleToken.Claims.FirstOrDefault(claim => claim.Type == "email_verified")?.Value;
+            var subject = googleToken.Claims.FirstOrDefault(claim => claim.Type == "sub")?.Value;
+            if (string.IsNullOrWhiteSpace(subject)
+                || string.IsNullOrWhiteSpace(email)
+                || !string.Equals(emailVerified, "true", StringComparison.OrdinalIgnoreCase))
+                return Unauthorized(new { error = "Google must provide a verified email address." });
+
+            var user = await _context.Users.Include(item => item.Role)
+                .FirstOrDefaultAsync(item => item.Email == email, cancellationToken);
+            if (user != null && !user.IsActive)
+                return Unauthorized(new { error = "This CellarS account is unavailable." });
+
+            if (user == null)
+            {
+                if (!request.Agreed)
+                    return BadRequest(new { error = "Agree to the Terms & Conditions and Privacy Policy before creating your account." });
+                var role = await _context.Roles.FirstOrDefaultAsync(item => item.Name == "Reader", cancellationToken);
+                if (role == null) return StatusCode(StatusCodes.Status500InternalServerError);
+                var displayName = googleToken.Claims.FirstOrDefault(claim => claim.Type == "name")?.Value?.Trim();
+                user = new User
+                {
+                    Name = string.IsNullOrWhiteSpace(displayName) ? email.Split('@')[0] : displayName,
+                    Email = email,
+                    RoleId = role.RoleId,
+                    Role = role,
+                    CreatedAt = DateTime.UtcNow,
+                    IsActive = true,
+                    EmailVerified = true,
+                    ProfilePictureUrl = googleToken.Claims.FirstOrDefault(claim => claim.Type == "picture")?.Value
+                };
+                user.PasswordHash = _passwordHasher.HashPassword(user, Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)));
+                var reader = new Reader { User = user, MaxLoans = 5, DefaultLoanDays = 14 };
+                user.ReaderProfile = reader;
+                _context.Users.Add(user);
+                await _context.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                user.EmailVerified = true;
+                await _context.SaveChangesAsync(cancellationToken);
+            }
+
+            var accessToken = GenerateJwtToken(user, user.Role.Name, out var expiresAt);
+            return Ok(new AuthResponse
+            {
+                AccessToken = accessToken,
+                TokenType = "Bearer",
+                ExpiresAt = expiresAt,
+                User = new AuthUserResponse
+                {
+                    Id = user.UserId.ToString(),
+                    Name = user.Name,
+                    Email = user.Email,
+                    Role = user.Role.Name,
+                    UseDyslexicFont = user.UseDyslexicFont,
+                    FontPreference = user.FontPreference,
+                    ProfilePictureUrl = user.ProfilePictureUrl
+                }
+            });
+        }
+
         [HttpGet("verify-email")]
         public async Task<IActionResult> VerifyEmail([FromQuery] string email, [FromQuery] string token)
         {
@@ -266,7 +364,7 @@ namespace CellarS.Backend.Controllers
             if (user == null)
             {
                 var alreadyVerified = await _context.Users.AnyAsync(
-                    item => item.Email.ToLower() == email.Trim().ToLowerInvariant() && item.EmailVerified);
+                    item => item.Email == email.Trim().ToLowerInvariant() && item.EmailVerified);
                 return alreadyVerified
                     ? Content(VerificationPage(true, "Your email is already verified. You can sign in to CellarS."), "text/html")
                     : VerificationError("This verification link is invalid or expired. Return to CellarS and request a new one.");
@@ -298,7 +396,7 @@ namespace CellarS.Backend.Controllers
             if (!string.IsNullOrWhiteSpace(request.Email))
             {
                 var email = request.Email.Trim().ToLowerInvariant();
-                var user = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+                var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == email);
                 if (user is { EmailVerified: false, IsActive: true })
                 {
                     var emailSent = await IssueAndSendVerificationAsync(user);
@@ -321,7 +419,7 @@ namespace CellarS.Backend.Controllers
 
             var email = request.Email.Trim().ToLowerInvariant();
             var user = await _context.Users.FirstOrDefaultAsync(item =>
-                item.Email.ToLower() == email && item.IsActive && item.EmailVerified);
+                item.Email == email && item.IsActive && item.EmailVerified);
             if (user is null) return Ok(new { message = responseMessage });
 
             var rawToken = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
@@ -370,7 +468,7 @@ namespace CellarS.Backend.Controllers
                 return PasswordResetPage(false, "This password-reset link is invalid or expired. Request a new one in CellarS.");
 
             var tokenHash = HashVerificationToken(token);
-            var user = await _context.Users.FirstOrDefaultAsync(item => item.Email.ToLower() == normalizedEmail
+            var user = await _context.Users.FirstOrDefaultAsync(item => item.Email == normalizedEmail
                 && item.IsActive && item.EmailVerified && item.PasswordResetTokenHash == tokenHash
                 && item.PasswordResetExpiresAt > DateTime.UtcNow);
             if (user is null)
@@ -378,6 +476,7 @@ namespace CellarS.Backend.Controllers
 
             var newPasswordHash = _passwordHasher.HashPassword(user, password);
             var now = DateTime.UtcNow;
+            // Recheck the token in the update so concurrent requests cannot reuse it.
             var updatedRows = await _context.Users
                 .Where(item => item.UserId == user.UserId && item.IsActive && item.EmailVerified
                     && item.PasswordResetTokenHash == tokenHash && item.PasswordResetExpiresAt > now)
@@ -530,7 +629,7 @@ namespace CellarS.Backend.Controllers
             }
 
             var normalizedEmail = email.Trim().ToLowerInvariant();
-            var user = await _context.Users.FirstOrDefaultAsync(item => item.Email.ToLower() == normalizedEmail);
+            var user = await _context.Users.FirstOrDefaultAsync(item => item.Email == normalizedEmail);
             if (user is null || user.EmailVerified)
             {
                 return null;
@@ -549,7 +648,7 @@ namespace CellarS.Backend.Controllers
             var normalizedEmail = email.Trim().ToLowerInvariant();
             var tokenHash = HashVerificationToken(token);
             return await _context.Users.FirstOrDefaultAsync(item =>
-                item.Email.ToLower() == normalizedEmail && item.IsActive && item.EmailVerified
+                item.Email == normalizedEmail && item.IsActive && item.EmailVerified
                 && item.PasswordResetTokenHash == tokenHash
                 && item.PasswordResetExpiresAt > DateTime.UtcNow);
         }
@@ -663,4 +762,6 @@ namespace CellarS.Backend.Controllers
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
     }
+
+    public sealed record GoogleLoginRequest(string IdToken, bool Agreed, string? Nonce);
 }

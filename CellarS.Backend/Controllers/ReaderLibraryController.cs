@@ -35,6 +35,7 @@ public sealed class ReaderLibraryController : ControllerBase
         }
 
         var now = DateTime.UtcNow;
+        Response.Headers["X-CellarS-Server-Time-Utc"] = now.ToString("O");
         var loans = await _context.Loans
             .Where(loan => loan.ReaderId == userId
                 && loan.Status == "Active"
@@ -59,7 +60,8 @@ public sealed class ReaderLibraryController : ControllerBase
                 RightsEvidenceUrl = loan.Book.RightsEvidenceUrl,
                 LoanBorrowedAt = loan.BorrowedAt,
                 LoanDueAt = loan.DueAt,
-                LoanStatus = loan.Status
+                LoanStatus = loan.Status,
+                LoanRenewalCount = loan.RenewalCount
             })
             .ToListAsync();
 
@@ -83,7 +85,7 @@ public sealed class ReaderLibraryController : ControllerBase
     }
 
     [HttpPost("{bookId:int}")]
-    public async Task<IActionResult> BorrowBook(int bookId)
+    public async Task<IActionResult> BorrowBook(int bookId, [FromQuery] DateTimeOffset? dueAt = null)
     {
         if (!TryGetUserId(out var userId))
         {
@@ -103,6 +105,17 @@ public sealed class ReaderLibraryController : ControllerBase
             return NotFound(new { error = "This book is not approved for borrowing or its rights are not documented." });
         }
 
+        var now = DateTime.UtcNow;
+        var defaultLoanDays = Math.Clamp(reader.DefaultLoanDays, 1, 90);
+        var requestedDueAt = dueAt?.UtcDateTime ?? now.AddDays(defaultLoanDays);
+        if (requestedDueAt <= now || requestedDueAt > now.AddDays(90))
+        {
+            return BadRequest(new
+            {
+                error = "Choose a return time after now and no more than 90 days from borrowing."
+            });
+        }
+
         if (!await _storage.ExistsAsync(
                 bookId,
                 HttpContext.RequestAborted))
@@ -113,7 +126,6 @@ public sealed class ReaderLibraryController : ControllerBase
             });
         }
 
-        var now = DateTime.UtcNow;
         var previousLoans = await _context.Loans
             .Where(loan => loan.ReaderId == userId && loan.BookId == bookId
                 && loan.Status == "Active" && loan.ReturnedAt == null)
@@ -137,14 +149,13 @@ public sealed class ReaderLibraryController : ControllerBase
             return Conflict(new { error = $"You have reached your limit of {loanLimit} active loans." });
         }
 
-        var loanDays = Math.Clamp(reader.DefaultLoanDays, 1, 90);
-        var dueAt = now.AddDays(loanDays);
+        var loanDays = Math.Max(1, (int)Math.Ceiling((requestedDueAt - now).TotalDays));
         _context.Loans.Add(new Loan
         {
             ReaderId = userId,
             BookId = bookId,
             BorrowedAt = now,
-            DueAt = dueAt,
+            DueAt = requestedDueAt,
             Status = "Active"
         });
 
@@ -167,7 +178,7 @@ public sealed class ReaderLibraryController : ControllerBase
         }
 
         await _context.SaveChangesAsync();
-        return Ok(new { message = "Book borrowed.", borrowedAt = now, dueAt, loanDays });
+        return Ok(new { message = "Book borrowed.", borrowedAt = now, dueAt = requestedDueAt, loanDays });
     }
 
     [HttpDelete("{bookId:int}")]
@@ -199,6 +210,46 @@ public sealed class ReaderLibraryController : ControllerBase
 
         await _context.SaveChangesAsync();
         return NoContent();
+    }
+
+    [HttpPost("{bookId:int}/extend")]
+    public async Task<IActionResult> ExtendLoan(int bookId)
+    {
+        if (!TryGetUserId(out var userId)) return Unauthorized(new { error = "Invalid user token." });
+
+        var loan = await _context.Loans
+            .Include(item => item.Reader)
+            .Include(item => item.Book)
+            .Where(item => item.ReaderId == userId && item.BookId == bookId
+                && item.Status == "Active" && item.ReturnedAt == null)
+            .OrderByDescending(item => item.BorrowedAt)
+            .FirstOrDefaultAsync();
+        if (loan is null || loan.DueAt <= DateTime.UtcNow)
+            return NotFound(new { error = "There is no active, unexpired loan to extend." });
+        if (loan.Book.Status != "Approved" || !loan.Book.HasBorrowableRights
+            || !await _storage.ExistsAsync(bookId, HttpContext.RequestAborted))
+            return Conflict(new { error = "This book is no longer available for renewal." });
+        if (loan.RenewalCount >= 1)
+            return Conflict(new { error = "This loan has already been extended." });
+
+        var maximumDueAt = loan.BorrowedAt.AddDays(90);
+        if (loan.DueAt >= maximumDueAt)
+            return Conflict(new { error = "This loan is already at its 90-day limit." });
+
+        var extensionDays = Math.Clamp(loan.Reader.DefaultLoanDays, 1, 90);
+        var extendedDueAt = loan.DueAt.AddDays(extensionDays);
+        if (extendedDueAt > maximumDueAt) extendedDueAt = maximumDueAt;
+        var updatedRows = await _context.Loans
+            .Where(item => item.LoanId == loan.LoanId
+                && item.Status == "Active" && item.ReturnedAt == null
+                && item.DueAt > DateTime.UtcNow && item.RenewalCount == 0)
+            .ExecuteUpdateAsync(updates => updates
+                .SetProperty(item => item.DueAt, extendedDueAt)
+                .SetProperty(item => item.RenewalCount, item => item.RenewalCount + 1));
+        if (updatedRows != 1)
+            return Conflict(new { error = "This loan has already been extended or is no longer active." });
+
+        return Ok(new { message = "Loan extended. Your offline reading access is renewed through the new due date.", dueAt = extendedDueAt, renewalCount = 1 });
     }
 
     private bool TryGetUserId(out int userId)
