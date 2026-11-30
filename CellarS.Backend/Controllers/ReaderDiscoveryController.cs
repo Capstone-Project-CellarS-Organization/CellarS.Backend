@@ -53,6 +53,16 @@ public sealed class ReaderDiscoveryController(AppDbContext db, BookContentStorag
             .Select(item => item.BookId)
             .ToListAsync(cancellationToken);
         excludedBookIds.AddRange(libraryBookIds);
+        var readingListGenres = await db.Books
+            .Where(book => excludedBookIds.Contains(book.BookId))
+            .Select(book => book.Genre)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        // A borrowed or saved book is a taste signal even before reading progress is recorded.
+        var activityGenres = historyGenres.Concat(readingListGenres)
+            .Where(genre => !string.IsNullOrWhiteSpace(genre))
+            .Select(genre => genre.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var completedBookIds = await db.ReadingProgressEntries
             .Where(item => item.UserId == userId && item.ProgressPct >= 100)
             .Select(item => item.BookId)
@@ -66,7 +76,7 @@ public sealed class ReaderDiscoveryController(AppDbContext db, BookContentStorag
             .ToListAsync(cancellationToken);
 
         var familiarGenres = ParseGenres(reader.PreferredGenres);
-        familiarGenres.UnionWith(historyGenres);
+        familiarGenres.UnionWith(activityGenres);
         var candidates = new List<(Book Book, int Score)>();
         foreach (var book in books)
         {
@@ -82,7 +92,7 @@ public sealed class ReaderDiscoveryController(AppDbContext db, BookContentStorag
                 _ => preferredGenres.Contains(genre) ? 10 : 0
             };
             if (mode == "learning" && score == 0) continue;
-            if (mode == "personalized" && historyGenres.Any(item => string.Equals(item, genre, StringComparison.OrdinalIgnoreCase)))
+            if (mode == "personalized" && activityGenres.Contains(genre))
                 score += 3;
             if (mode == "learning" && preferredGenres.Contains(genre))
                 score += 2;
