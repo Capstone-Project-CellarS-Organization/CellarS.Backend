@@ -8,7 +8,7 @@ namespace CellarS.Backend.Controllers;
 
 [ApiController]
 [Route("api/publisher/analytics")]
-[Authorize(Roles = "Publisher")]
+[Authorize(Roles = "Reader,Publisher")]
 public sealed class PublisherAnalyticsController(
     AppDbContext db) : ControllerBase
 {
@@ -48,7 +48,8 @@ public sealed class PublisherAnalyticsController(
             p => p.UserId == publisherId
                 && p.User.IsActive
                 && p.User.EmailVerified
-                && p.User.Role.Name == "Publisher",
+                && (p.User.Role.Name == "Publisher"
+                    || p.User.Role.Name == "Reader"),
             ct);
 
         if (!validPublisher)
