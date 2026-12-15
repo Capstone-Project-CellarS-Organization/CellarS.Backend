@@ -6,7 +6,7 @@ namespace CellarS.Backend.Data;
 
 public class AppDbContext : DbContext
 {
-    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
+    public AppDbContext(DbContextOptions options) : base(options)
     {
     }
 
@@ -37,6 +37,29 @@ public class AppDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<User>()
+            .Property(user => user.Email)
+            .HasMaxLength(320)
+            .IsRequired();
+
+        modelBuilder.Entity<User>()
+            .HasIndex(user => user.Email)
+            .IsUnique();
+
+        modelBuilder.Entity<User>()
+            .Property(user => user.FontPreference)
+            .HasMaxLength(32)
+            .HasDefaultValue(ReaderFonts.System)
+            .IsRequired();
+
+        modelBuilder.Entity<User>().Property(user => user.EmailVerified).HasDefaultValue(true);
+        modelBuilder.Entity<User>().Property(user => user.EmailVerificationTokenHash).HasMaxLength(64);
+        modelBuilder.Entity<User>().Property(user => user.PasswordResetTokenHash).HasMaxLength(64);
+        modelBuilder.Entity<Book>().Property(book => book.RightsType).HasMaxLength(32);
+        modelBuilder.Entity<Book>().Property(book => book.LicenseName).HasMaxLength(128);
+        modelBuilder.Entity<Book>().Property(book => book.RightsEvidenceUrl).HasMaxLength(2048);
+        modelBuilder.Entity<Book>().Property(book => book.RightsHolderName).HasMaxLength(200);
 
         // ---------- 1:1 Profile Entities (shared PK = UserId) ----------
 
@@ -217,6 +240,10 @@ public class AppDbContext : DbContext
             .HasForeignKey(r => r.BookId);
 
         // ---------- RevokedToken ----------
+        modelBuilder.Entity<RevokedToken>()
+            .Property(rt => rt.Token)
+            .HasMaxLength(850);
+
         modelBuilder.Entity<RevokedToken>()
             .HasIndex(rt => rt.Token)
             .IsUnique();

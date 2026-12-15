@@ -15,4 +15,12 @@ public class BookResponse
 
     public string Status { get; set; } = null!;
     public string PublisherName { get; set; } = null!;
+    public string? RightsType { get; set; }
+    public string? LicenseName { get; set; }
+    public string? RightsEvidenceUrl { get; set; }
+    public string? RightsHolderName { get; set; }
+    public DateTime? LoanBorrowedAt { get; set; }
+    public DateTime? LoanDueAt { get; set; }
+    public string? LoanStatus { get; set; }
+    public int? LoanRenewalCount { get; set; }
 }

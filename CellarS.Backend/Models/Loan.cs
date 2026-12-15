@@ -15,6 +15,6 @@ public class Loan
     public DateTime BorrowedAt { get; set; }
     public DateTime DueAt { get; set; }
     public DateTime? ReturnedAt { get; set; }
-    public string Status { get; set; } = "Active"; // "Active", "Returned", "Overdue"
+    public string Status { get; set; } = "Active"; // "Active", "Returned", "Overdue", "Expired"
     public int RenewalCount { get; set; }
 }

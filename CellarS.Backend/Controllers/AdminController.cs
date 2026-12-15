@@ -2,6 +2,8 @@ using System.Security.Claims;
 using CellarS.Backend.Data;
 using CellarS.Backend.Models;
 using CellarS.Backend.Models.DTO;
+using CellarS.Backend.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -12,17 +14,21 @@ namespace CellarS.Backend.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize(Roles = "Admin")]
     public class AdminController : ControllerBase
     {
         private readonly AppDbContext _context;
         private readonly IPasswordHasher<User> _passwordHasher;
+        private readonly BookContentStorage _storage;
 
         public AdminController(
             AppDbContext context,
-            IPasswordHasher<User> passwordHasher)
+            IPasswordHasher<User> passwordHasher,
+            BookContentStorage storage)
         {
             _context = context;
             _passwordHasher = passwordHasher;
+            _storage = storage;
         }
 
         private int GetCurrentUserId()
@@ -109,6 +115,11 @@ namespace CellarS.Backend.Controllers
             if (user.StudentProfile != null) _context.Students.Remove(user.StudentProfile);
             if (user.AdminProfile != null) _context.Admins.Remove(user.AdminProfile);
 
+            _context.Recommendations.RemoveRange(
+            await _context.Recommendations
+                .Where(r => r.UserId == id)
+                .ToListAsync());
+
             _context.Users.Remove(user);
             await _context.SaveChangesAsync();
 
@@ -132,7 +143,12 @@ namespace CellarS.Backend.Controllers
                 Title = b.Title,
                 Author = b.Author,
                 Status = b.Status,
-                PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name
+                PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name,
+                RightsType = b.RightsType,
+                LicenseName = b.LicenseName,
+                RightsEvidenceUrl = b.RightsEvidenceUrl,
+                RightsHolderName = b.RightsHolderName,
+                RightsConfirmedAt = b.RightsConfirmedAt
             });
 
             return Ok(result);
@@ -147,6 +163,11 @@ namespace CellarS.Backend.Controllers
             {
                 return NotFound("Book not found.");
             }
+
+            _context.Recommendations.RemoveRange(
+            await _context.Recommendations
+                .Where(r => r.BookId == id)
+                .ToListAsync());
 
             _context.Books.Remove(book);
             await _context.SaveChangesAsync();
@@ -171,7 +192,12 @@ namespace CellarS.Backend.Controllers
                 Title = b.Title,
                 Author = b.Author,
                 Status = b.Status,
-                PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name
+                PublisherName = b.Publisher.CompanyName ?? b.Publisher.User.Name,
+                RightsType = b.RightsType,
+                LicenseName = b.LicenseName,
+                RightsEvidenceUrl = b.RightsEvidenceUrl,
+                RightsHolderName = b.RightsHolderName,
+                RightsConfirmedAt = b.RightsConfirmedAt
             });
 
             return Ok(result);
@@ -195,6 +221,26 @@ namespace CellarS.Backend.Controllers
                 return NotFound("Book not found.");
             }
 
+            if (book.Status != "Pending")
+                return Conflict(new { error = "Only pending submissions can be approved." });
+            if (!request.RightsReviewed || string.IsNullOrWhiteSpace(book.RightsHolderName)
+                || book.RightsConfirmedAt == null)
+                return BadRequest(new { error = "Review the rights evidence and confirm the named rights holder before approval." });
+
+            if (!BookRightsPolicy.IsBorrowable(
+                    book.RightsType,
+                    book.LicenseName,
+                    book.RightsEvidenceUrl)
+                || !await _storage.ExistsAsync(
+                    book.BookId,
+                    HttpContext.RequestAborted))
+            {
+                return BadRequest(new
+                {
+                    error = "The book needs valid rights evidence and an uploaded reader-ready PDF before approval."
+                });
+            }
+
             book.Status = "Approved";
             book.ApprovedAt = DateTime.UtcNow;
             book.ApprovedById = admin.UserId;
@@ -206,7 +252,7 @@ namespace CellarS.Backend.Controllers
                 AdminId = admin.UserId,
                 Action = "Approved",
                 CreatedAt = DateTime.UtcNow,
-                Reason = null
+                Reason = request.Note
             });
 
             await _context.SaveChangesAsync();
